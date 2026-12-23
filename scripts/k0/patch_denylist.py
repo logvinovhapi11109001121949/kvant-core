@@ -1,25 +1,3 @@
-#!/usr/bin/env python3
-"""W-335a K0/K-C/K-D: патч denylist + инжект слоя KVANT + брендинг KVANT OS.
-
-1) Denylist: вставляет строку `disabled` ПЕРВОЙ строкой внутри блока
-   `service <name> ...`. Опция `disabled` действует только внутри блока
-   сервиса: добавление в конец файла или редефиниция в другом .rc не
-   работают (см. разбор референса W-335).
-2) K-C: если в репо есть scripts/kc (слой W-338a v3) — вшивает его:
-   /system/kvant/{kvant-boot.sh,soul/*}, /system/bin/kquant-keeper,
-   /system/etc/init/kvant_boot.rc. Выполняется внутри mount-сессии под sudo.
-3) K-D (FULL_OS): брендинг KVANT OS (build.prop), debloat лишних приложений
-   и bootanimation: сначала скачивается оригинал владельца по публичному
-   ключу Диска (scripts/kc/bootanim_key.txt, md5 в bootanim_md5.txt),
-   при недоступности — генерируется стилизованная анимация (gen_bootanimation).
-
-Fail-closed: если ни один запрещённый сервис не найден (не FULL_OS), слой
-не вшился или брендинг не записался — ошибка выхода 1. Секретов не
-содержит (правило 0.4).
-
-Использование: sudo python3 patch_denylist.py <mount> [--dry-run]
-"""
-
 import argparse
 import hashlib
 import json
@@ -199,23 +177,26 @@ def apply_bootanimation(mount: Path, dry_run: bool):
 
 def _find_sysroot(mount: Path):
     """Находит корень system-раздела в образе (раскладки GSI бывают разные)."""
-    for cand in (
-        mount / "system" / "etc" / "build.prop",
-        mount / "etc" / "build.prop",
-        mount / "system" / "system" / "etc" / "build.prop",
-        mount / "build.prop",
-    ):
-        if cand.is_file():
-            return cand.parent.parent
+    roots = [mount / "system", mount]
+    # основной вариант: build.prop в корне system-раздела (+ рядом etc/init)
+    for root in roots:
+        if (root / "build.prop").is_file() and (root / "etc" / "init").is_dir():
+            return root
+    # старые раскладки: build.prop в etc/
+    for root in roots:
+        if (root / "etc" / "build.prop").is_file() and (root / "etc" / "init").is_dir():
+            return root
     out = subprocess.run(
         ["find", str(mount), "-maxdepth", "5", "-name", "build.prop",
          "-not", "-path", "*/kvant/*"],
         capture_output=True, text=True,
     )
     hits = [p for p in out.stdout.split() if p]
-    if len(hits) == 1:
-        return Path(hits[0]).parent.parent
-    print("FAIL: не нашёл build.prop в образе — неожиданная раскладка")
+    for h in sorted(hits, key=lambda p: -len(p)):
+        d = Path(h).parent
+        if (d / "etc" / "init").is_dir():
+            return d
+    print("FAIL: не нашёл build.prop рядом с etc/init — неожиданная раскладка образа")
     for h in hits:
         print("  кандидат:", h)
     if not hits:
@@ -233,10 +214,14 @@ def apply_full_os_branding(mount: Path, dry_run: bool, build_tag: str):
     if not (sysroot / "etc" / "init").is_dir():
         print(f"FAIL: нет {sysroot / 'etc' / 'init'} — неожиданный layout образа")
         sys.exit(1)
-    build_prop = sysroot / "etc" / "build.prop"
+    build_prop = sysroot / "build.prop"
     if not build_prop.is_file():
-        print(f"FAIL: нет {build_prop} — брендинг не применить")
-        sys.exit(1)
+        alt = sysroot / "etc" / "build.prop"
+        if alt.is_file():
+            build_prop = alt
+        else:
+            print(f"FAIL: нет {build_prop} — брендинг не применить")
+            sys.exit(1)
 
     sys.path.insert(0, str(KC_DIR))
     from debloat_brand import debloat, rewrite_build_prop
