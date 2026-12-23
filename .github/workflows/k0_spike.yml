@@ -1,0 +1,150 @@
+name: K0 DSU-spike
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_gsi_url:
+        description: 'Прямая ссылка на базовый GSI (.img sparse/raw, .7z, .zip)'
+        required: true
+        type: string
+      base_md5:
+        description: 'MD5 базы (опционально; если задан — сверяется, расхождение = fail)'
+        required: false
+        type: string
+        default: ''
+      make_dsu_gz:
+        description: 'Дополнительно собрать .gz raw-образа для DSU-загрузчика'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            android-sdk-libsparse-utils e2fsprogs gzip p7zip-full unzip curl coreutils
+          which simg2img img2simg e2fsck
+
+      - name: Fetch base GSI
+        env:
+          URL: ${{ inputs.base_gsi_url }}
+        run: |
+          set -e
+          mkdir -p work
+          cd work
+          # fail-closed: без --fail curl при 403 мог бы сохранить страницу ошибки как файл
+          curl -L --fail --retry 3 --connect-timeout 30 -o base.bin "$URL"
+          du -h base.bin
+          file base.bin || true
+
+      - name: MD5 gate
+        if: ${{ inputs.base_md5 != '' }}
+        run: |
+          set -e
+          cd work
+          expected=$(printf '%s' "${{ inputs.base_md5 }}" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+          actual=$(md5sum base.bin | awk '{print $1}')
+          echo "expected=$expected"
+          echo "actual=$actual"
+          if [ "$expected" != "$actual" ]; then
+            echo 'MD5 MISMATCH — fail-closed, сборка остановлена'
+            exit 1
+          fi
+
+      - name: Normalize to raw ext4
+        run: |
+          set -e
+          cd work
+          magic=$(head -c4 base.bin | xxd -p)
+          echo "magic=$magic"
+          case "$magic" in
+            377abcaf*)
+              7z x base.bin -obase_dir >/dev/null
+              inner=$(find base_dir -type f -name '*.img' | head -1)
+              [ -n "$inner" ] || { echo 'FAIL: .img внутри архива не найден'; exit 1; }
+              cp "$inner" base.img
+              ;;
+            504b0304*)
+              unzip -o -q base.bin -d base_dir
+              inner=$(find base_dir -type f -name '*.img' | head -1)
+              [ -n "$inner" ] || { echo 'FAIL: .img внутри архива не найден'; exit 1; }
+              cp "$inner" base.img
+              ;;
+            3aff26ed*)
+              simg2img base.bin base.img
+              ;;
+            *)
+              cp base.bin base.img
+              ;;
+          esac
+          du -h base.img
+          if file base.img | grep -qi erofs; then
+            echo 'FAIL: база EROFS — для K0 нужен ext4 (референсный slim — ext4)'
+            exit 1
+          fi
+
+      - name: Patch denylist (zygote/system_server/surfaceflinger)
+        run: |
+          set -e
+          mkdir -p mnt
+          sudo mount -o loop -t ext4 work/base.img mnt
+          trap 'sudo umount mnt || true' EXIT
+          sudo python3 scripts/k0/patch_denylist.py mnt --dry-run
+          sudo python3 scripts/k0/patch_denylist.py mnt
+
+      - name: Inject spike service
+        run: |
+          set -e
+          sudo mkdir -p mnt/system/kvant
+          sudo install -m 0755 scripts/k0/spike.sh mnt/system/kvant/spike.sh
+          sudo install -m 0644 scripts/k0/kvant_spike.rc mnt/system/etc/init/kvant_spike.rc
+          echo '--- содержимое kvant_spike.rc:'
+          cat mnt/system/etc/init/kvant_spike.rc
+          echo '--- проверка denylist:'
+          sudo grep -rn 'disabled' mnt/system/etc/init --include='*.rc' | grep -E 'zygote|surfaceflinger|system_server' | head -20
+          sudo umount mnt
+          trap - EXIT
+
+      - name: Verify fs
+        run: |
+          set -e
+          sudo e2fsck -fy work/base.img
+
+      - name: Repack sparse
+        run: |
+          set -e
+          cd work
+          img2simg base.img KVANT-GSI-W335-spike.img
+          du -h KVANT-GSI-W335-spike.img
+          sha256sum KVANT-GSI-W335-spike.img | tee KVANT-GSI-W335-spike.img.sha256
+
+      - name: DSU gz
+        if: ${{ inputs.make_dsu_gz }}
+        run: |
+          set -e
+          cd work
+          gzip -c base.img > KVANT-GSI-W335-spike.gz
+          du -h KVANT-GSI-W335-spike.gz
+          sha256sum KVANT-GSI-W335-spike.gz | tee KVANT-GSI-W335-spike.gz.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kvant-gsi-w335-spike
+          path: |
+            work/KVANT-GSI-W335-spike.img
+            work/KVANT-GSI-W335-spike.img.sha256
+            work/KVANT-GSI-W335-spike.gz
+            work/KVANT-GSI-W335-spike.gz.sha256
+          if-no-files-found: error
