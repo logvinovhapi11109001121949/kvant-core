@@ -101,7 +101,7 @@ def inject_kvant_layer(mount: Path, dry_run: bool):
         print("K-C: слой готов к вшиванию (dry-run образ не меняет)")
         return True
 
-    sysdir = mount / "system"
+    sysdir = mount / "system" if (mount / "system").is_dir() else mount
     if not sysdir.is_dir():
         print(f"FAIL: нет {sysdir} — это system-образ GSI?")
         sys.exit(1)
@@ -197,17 +197,45 @@ def apply_bootanimation(mount: Path, dry_run: bool):
     install_bootanim(mount, str(src))
 
 
+def _find_sysroot(mount: Path):
+    """Находит корень system-раздела в образе (раскладки GSI бывают разные)."""
+    for cand in (
+        mount / "system" / "etc" / "build.prop",
+        mount / "etc" / "build.prop",
+        mount / "system" / "system" / "etc" / "build.prop",
+        mount / "build.prop",
+    ):
+        if cand.is_file():
+            return cand.parent.parent
+    out = subprocess.run(
+        ["find", str(mount), "-maxdepth", "5", "-name", "build.prop",
+         "-not", "-path", "*/kvant/*"],
+        capture_output=True, text=True,
+    )
+    hits = [p for p in out.stdout.split() if p]
+    if len(hits) == 1:
+        return Path(hits[0]).parent.parent
+    print("FAIL: не нашёл build.prop в образе — неожиданная раскладка")
+    for h in hits:
+        print("  кандидат:", h)
+    if not hits:
+        print("  find ничего не вернул:", out.stdout.strip() or "(пусто)")
+    sys.exit(1)
+
+
 def apply_full_os_branding(mount: Path, dry_run: bool, build_tag: str):
     """K-D: брендинг KVANT OS + debloat + bootanimation (только FULL_OS)."""
     if dry_run:
         print("K-D: брендинг/debloat/bootanimation — dry-run, образ не меняется")
         return
-    build_prop = Path(mount) / "system" / "etc" / "build.prop"
-    if not (Path(mount) / "system" / "etc" / "init").is_dir():
-        print("FAIL: нет system/etc/init — неожиданный layout образа")
+    sysroot = _find_sysroot(mount)
+    print(f"K-D: корень system: {sysroot}")
+    if not (sysroot / "etc" / "init").is_dir():
+        print(f"FAIL: нет {sysroot / 'etc' / 'init'} — неожиданный layout образа")
         sys.exit(1)
+    build_prop = sysroot / "etc" / "build.prop"
     if not build_prop.is_file():
-        print("FAIL: нет system/etc/build.prop — брендинг не применить")
+        print(f"FAIL: нет {build_prop} — брендинг не применить")
         sys.exit(1)
 
     sys.path.insert(0, str(KC_DIR))
@@ -227,13 +255,15 @@ def main():
     if FULL_OS:
         print("FULL_OS: denylist НЕ применяется (полная сборка), слой KVANT вшивается")
     else:
-        root = Path(args.mount) / "system" / "etc" / "init"
-        if not root.is_dir():
-            print(f"FAIL: нет {root} — это system-образ GSI? Проверь монтирование.")
+        init_dir = Path(args.mount) / "system" / "etc" / "init"
+        if not init_dir.is_dir():
+            init_dir = Path(args.mount) / "etc" / "init"
+        if not init_dir.is_dir():
+            print(f"FAIL: нет {init_dir} — это system-образ GSI? Проверь монтирование.")
             sys.exit(1)
 
         report = {}
-        for rc in sorted(root.rglob("*.rc")):
+        for rc in sorted(init_dir.rglob("*.rc")):
             res = patch_file(rc, args.dry_run)
             if res:
                 report[str(rc)] = res
