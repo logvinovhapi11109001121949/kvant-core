@@ -1,0 +1,35 @@
+# KVANT W-335: универсальный исполнитель на телефоне (self-hosted runner)
+# Один workflow — запуск ЛЮБОГО скрипта репо на Xiaomi 15 Ultra.
+# Триггер — только ручной (workflow_dispatch), никаких внешних событий.
+# Активация: вставить этот файл в .github/workflows/kvant_phone_executor.yml
+
+name: kvant-phone executor
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 'Относительный путь к скрипту в репо'
+        required: true
+        type: string
+        default: 'scripts/k0/build_on_device.sh'
+      args:
+        description: 'Аргументы скрипта одной строкой'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  run-on-phone:
+    runs-on: [self-hosted, kvant-phone]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run script on device
+        run: |
+          set -e
+          bash "${{ inputs.script }}" ${{ inputs.args }}
