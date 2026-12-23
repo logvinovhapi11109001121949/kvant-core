@@ -1,0 +1,33 @@
+#!/system/bin/sh
+# kquant-keeper (W-338a) — сторож несущего слоя.
+# РЕЖИМ: наблюдение. Только heartbeat и тревога в alerts.jsonl.
+# Рестартов не делает (роль Смотрителя до boot_completed не утверждена, W-337).
+KVANT_BASE_DIR="${KVANT_BASE_DIR:-/data/kvant}"
+LOGDIR="${LOGDIR:-$KVANT_BASE_DIR/logs}"
+STATE="${STATE:-$KVANT_BASE_DIR/state}"
+ALERTS="${ALERTS:-$STATE/alerts.jsonl}"
+mkdir -p "$STATE" "$LOGDIR" 2>/dev/null || true
+echo $$ > "$STATE/keeper.pid"
+
+alert(){ # $1 — источник, $2 — сообщение
+    ts=$(date '+%F %T')
+    printf '{"ts":"%s","source":"%s","msg":"%s"}\n' "$ts" "$1" "$2" >> "$ALERTS" 2>/dev/null || true
+}
+
+log(){ echo "[$(date '+%F %T')] $*" >> "$LOGDIR/keeper.log" 2>/dev/null || true; }
+SOUL_DIR="${SOUL_DIR:-/system/kvant/soul}"
+
+log "kquant-keeper старт (наблюдение)"
+while :; do
+    echo $(date +%s) > "$STATE/keeper.heart"
+    # soul на месте?
+    [ -f "$SOUL_DIR/autonomy.yaml" ] || alert "keeper" "soul отсутствует"
+    # процессы стека (по pid-файлам, которые ведёт Квант)
+    for proc in llama-server kvant-brain; do
+        PF="$STATE/$proc.pid"
+        [ -f "$PF" ] || continue
+        PID=$(cat "$PF" 2>/dev/null)
+        [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null || alert "keeper" "$proc недоступен (pid-файл $PF)"
+    done
+    sleep 30
+done
