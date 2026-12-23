@@ -1,7 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ============================================================
 # KVANT W-335a · K0 DSU-spike — сборка прямо на устройстве
-# (Xiaomi 15 Ultra, Termux + root/KSU)
+# (Xiaomi 15 Ultra, Termux + root/KSU; совместим с запуском
+#  из self-hosted runner внутри proot-distro Ubuntu)
 #
 # Использование:
 #   bash build_on_device.sh <путь-к-базе.img|.7z|.zip> [md5-базы]
@@ -18,7 +19,8 @@
 #   $KVANT_BUILD/KVANT-GSI-W335-spike.gz    (для DSU Loader)
 #
 # Требования: Termux-пакеты: python gzip e2fsprogs simg2img p7zip
-#             root (su) — только для монтирования/патча/инжекта
+#             root (su) — только для патча/инжекта (единый su-вызов,
+#             чтобы mount-namespace не разъехались между вызовами)
 #
 # Правила: fail-closed (любая ошибка = выход 1), без секретов (0.4),
 #          install_304/305 не трогаются (0.7), SB-151 (наружу ничего).
@@ -33,22 +35,45 @@ KVANT_BUILD="${KVANT_BUILD:-$HOME/kvant-build}"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 log()  { echo "== $*"; }
 
-[ -n "$BASE" ] || fail "нет аргумента: путь к базовому образу (.img/.7z/.zip)"
-[ -f "$BASE" ] || fail "файл не найден: $BASE"
+# --- инструменты: Termux-префикс в приоритете (bionic-бинари видны и под su)
+TB="/data/data/com.termux/files/usr/bin"
+resolve() {
+    if [ -x "$TB/$1" ]; then echo "$TB/$1"
+    elif command -v "$1" >/dev/null 2>&1; then command -v "$1"
+    else return 1
+    fi
+}
 
-PYBIN="$(command -v python || command -v python3 || true)"
-[ -n "$PYBIN" ] || fail "нет python: pkg install python"
-PYBIN_ABS="$(readlink -f "$PYBIN")"
+PYBIN=""
+if   [ -x "$TB/python" ];  then PYBIN="$TB/python"
+elif [ -x "$TB/python3" ]; then PYBIN="$TB/python3"
+elif command -v python  >/dev/null 2>&1; then PYBIN="$(command -v python)"
+elif command -v python3 >/dev/null 2>&1; then PYBIN="$(command -v python3)"
+else fail "нет python: pkg install python"
+fi
+PYBIN_ABS="$(readlink -f "$PYBIN" 2>/dev/null || echo "$PYBIN")"
 
-for tool in md5sum gzip e2fsck img2simg simg2img; do
-    command -v "$tool" >/dev/null 2>&1 || fail "нет инструмента $tool (pkg install $tool)"
+for t in md5sum gzip e2fsck img2simg simg2img; do
+    resolve "$t" >/dev/null || fail "нет инструмента $t (pkg install $t)"
 done
+MD5BIN="$(resolve md5sum)"
+GZIPBIN="$(resolve gzip)"
+E2FSCKBIN="$(resolve e2fsck)"
+IMG2SIMGBIN="$(resolve img2simg)"
+SIMG2IMGBIN="$(resolve simg2img)"
+
+SU="/system/bin/su"
+[ -x "$SU" ] || SU="$(command -v su || true)"
+[ -n "$SU" ] || fail "нет su: нужен KernelSU/Magisk"
 
 # --- root-гейт -------------------------------------------------------------
 log "проверка root (su)"
-SU_ID="$(su -c id -u 2>/dev/null || echo 'X')"
-[ "$SU_ID" = "0" ] || fail "нет root: su не доступен. Нужен KernelSU/Magisk."
+SU_ID="$("$SU" -c "id -u" 2>/dev/null || echo X)"
+[ "$SU_ID" = "0" ] || fail "su не дал root (вышло '$SU_ID'). Нужен KernelSU/Magisk и разрешение для Termux."
 log "root: OK"
+
+[ -n "$BASE" ] || fail "нет аргумента: путь к базовому образу (.img/.7z/.zip)"
+[ -f "$BASE" ] || fail "файл не найден: $BASE"
 
 # --- рабочая папка ---------------------------------------------------------
 rm -rf "$KVANT_BUILD"
@@ -61,7 +86,7 @@ log "база: $(du -h base.bin | awk '{print $1}')"
 
 if [ -n "$BASE_MD5" ]; then
     EXPECTED="$(printf '%s' "$BASE_MD5" | tr -d '[:space:]' | tr 'A-Z' 'a-z')"
-    ACTUAL="$(md5sum base.bin | awk '{print $1}')"
+    ACTUAL="$("$MD5BIN" base.bin | awk '{print $1}')"
     echo "md5 expected=$EXPECTED actual=$ACTUAL"
     [ "$EXPECTED" = "$ACTUAL" ] || fail "MD5 MISMATCH — fail-closed"
     log "md5: OK"
@@ -79,7 +104,7 @@ case "$MAGIC" in
                INNER="$(find base_dir -type f -name '*.img' | head -1)"
                [ -n "$INNER" ] || fail ".img внутри zip не найден"
                cp -f "$INNER" base.img ;;
-    3aff26ed*) simg2img base.bin base.img ;;
+    3aff26ed*) "$SIMG2IMGBIN" base.bin base.img ;;
     *)         cp -f base.bin base.img ;;
 esac
 [ -f base.img ] || fail "не получить raw-образ"
@@ -87,10 +112,10 @@ log "raw: $(du -h base.img | awk '{print $1}')"
 
 # EROFS fail-closed
 "$PYBIN" - "$PWD" <<'PYEOF'
-import sys, struct
-f = open(sys.argv[1] + "/base.img", "rb")
-f.seek(1024)
-sb = f.read(4)
+import sys
+with open(sys.argv[1] + "/base.img", "rb") as f:
+    f.seek(1024)
+    sb = f.read(4)
 if sb == b"\xe2\xe1\xf5\xe0":
     print("FAIL: база EROFS — для K0 нужен ext4")
     sys.exit(1)
@@ -202,52 +227,41 @@ service kvant_spike /system/bin/sh /system/kvant/spike.sh
     oneshot
 RCEOF
 
-cat > inject_root.sh <<'INJEOF'
+# --- корневой проход: монтирование + патч + инжект + umount ОДНИМ su-вызовом
+cat > root_stage.sh <<'RSEOF'
 #!/system/bin/sh
-MNT="$1"; TMP="$2"
-set -e
-mkdir -p "$MNT/system/kvant"
-cp "$TMP/spike.sh" "$MNT/system/kvant/spike.sh"
+WORK="$1"; PY="$2"
+MNT="$WORK/mnt"
+err() { echo "ROOT-STAGE FAIL: $*" >&2; exit 1; }
+mkdir -p "$MNT" || err "не создать mnt"
+mount -o loop "$WORK/base.img" "$MNT" || err "loop-mount не сработал"
+"$PY" "$WORK/patch_denylist.py" "$MNT" --dry-run || err "dry-run denylist"
+"$PY" "$WORK/patch_denylist.py" "$MNT" || err "denylist не применился"
+mkdir -p "$MNT/system/kvant" || err "не создать system/kvant"
+cp "$WORK/spike.sh" "$MNT/system/kvant/spike.sh" || err "cp spike.sh"
 chmod 0755 "$MNT/system/kvant/spike.sh"
-cp "$TMP/kvant_spike.rc" "$MNT/system/etc/init/kvant_spike.rc"
+cp "$WORK/kvant_spike.rc" "$MNT/system/etc/init/kvant_spike.rc" || err "cp rc"
 chmod 0644 "$MNT/system/etc/init/kvant_spike.rc"
-echo "INJECT OK"
-INJEOF
+ls -la "$MNT/system/kvant"
+umount "$MNT" || err "umount не сработал"
+echo "ROOT-STAGE OK"
+RSEOF
 
-# --- монтирование + патч + инжект (под root) --------------------------------
-mkdir -p mnt
-log "монтирование raw-образа (root)"
-su -c "mount -o loop $PWD/base.img $PWD/mnt" || fail "loop-mount не сработал"
-MOUNTED=1
-
-log "dry-run denylist"
-su -c "$PYBIN_ABS $PWD/patch_denylist.py $PWD/mnt --dry-run" || fail "dry-run denylist не прошёл"
-log "применение denylist"
-su -c "$PYBIN_ABS $PWD/patch_denylist.py $PWD/mnt" || fail "denylist не применился"
-
-log "инжект зонда"
-su -c "sh $PWD/inject_root.sh $PWD/mnt $PWD" || fail "инжект не прошёл"
-
-log "проверка denylist в образе"
-su -c "grep -rn 'disabled' $PWD/mnt/system/etc/init --include='*.rc' | grep -E 'zygote|surfaceflinger|system_server' | head -20" || true
-su -c "ls -la $PWD/mnt/system/kvant" || true
-
-log "отмонтирование"
-su -c "umount $PWD/mnt" || fail "umount не сработал"
-MOUNTED=0
+log "корневой проход (одним su-вызовом)"
+"$SU" -c "sh $PWD/root_stage.sh $PWD $PYBIN_ABS" || fail "корневой проход не прошёл"
 
 # --- e2fsck -----------------------------------------------------------------
 log "e2fsck"
-e2fsck -fy base.img || fail "e2fsck вернул ошибку"
+"$E2FSCKBIN" -fy base.img || fail "e2fsck вернул ошибку"
 
 # --- repack -----------------------------------------------------------------
 log "img2simg"
-img2simg base.img KVANT-GSI-W335-spike.img || fail "img2simg не сработал"
-sha256sum KVANT-GSI-W335-spike.img | tee KVANT-GSI-W335-spike.img.sha256
+"$IMG2SIMGBIN" base.img KVANT-GSI-W335-spike.img || fail "img2simg не сработал"
+"$MD5BIN" KVANT-GSI-W335-spike.img | tee KVANT-GSI-W335-spike.img.sha256
 
 log "gzip для DSU (несколько минут на 3 ГБ)"
-gzip -c base.img > KVANT-GSI-W335-spike.gz || fail "gzip не сработал"
-sha256sum KVANT-GSI-W335-spike.gz | tee KVANT-GSI-W335-spike.gz.sha256
+"$GZIPBIN" -c base.img > KVANT-GSI-W335-spike.gz || fail "gzip не сработал"
+"$MD5BIN" KVANT-GSI-W335-spike.gz | tee KVANT-GSI-W335-spike.gz.sha256
 
 log "ИТОГ:"
 ls -lh KVANT-GSI-W335-spike.img KVANT-GSI-W335-spike.gz
