@@ -1,11 +1,3 @@
-#!/usr/bin/env python3
-"""K-D: запасной генератор KVANT OS bootanimation (1440x3200, 15 fps).
-
-Используется, если оригинальная анимация владельца недоступна по публичному
-ключу (scripts/kc/bootanim_key.txt). Стиль — как у оригинала: чёрный фон,
-янтарное (224,160,64) свечение, слово KVANT OS. part0 — интро (60 кадров,
-1 проход), part1 — цикл (24 кадра). Требует Pillow (ставится при отсутствии).
-"""
 import io
 import math
 import random
@@ -188,3 +180,7 @@ def main(out_path):
             im.save(buf, format="PNG")
             z.writestr(f"part1/img_{i:04d}.png", buf.getvalue())
     print(f"K-D: bootanimation сгенерирован: {out_path} ({out_path.stat().st_size} байт)")
+
+
+if __name__ == "__main__":
+    main()
