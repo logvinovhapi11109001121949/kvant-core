@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 """W-335a K0/K-C: патч denylist + инжект несущего слоя KVANT в system-образ.
 
-1) Denylist: вставляет строку `disabled` ПЕРВОЙ строкой внутри блока
-   `service <name> ...`. Опция `disabled` действует только внутри блока
+Режимы (выбираются наличием файла scripts/kc/FULL_OS.flag):
+  СПАЙК (по умолчанию): denylist применяется — zygote/surfaceflinger/system_server
+      получают `disabled`, GSI грузится без system_server (headless K0/K-C).
+  FULL_OS: denylist НЕ применяется — система грузится целиком (Android UI),
+      слой KVANT вшивается и стартует рядом (семантика W-338a на GSI 23.2).
+
+1) Denylist (только спайк): вставляет строку `disabled` ПЕРВОЙ строкой внутри
+   блока `service <name> ...`. Опция `disabled` действует только внутри блока
    сервиса: добавление в конец файла или редефиниция в другом .rc не
    работают (см. разбор референса W-335).
 2) K-C: если в репо есть scripts/kc (слой W-338a v3) — вшивает его:
    /system/kvant/{kvant-boot.sh,soul/*}, /system/bin/kquant-keeper,
    /system/etc/init/kvant_boot.rc. Выполняется внутри mount-сессии под sudo.
 
-Fail-closed: если ни один запрещённый сервис не найден или слой не вшился —
-ошибка выхода 1. Секретов не содержит (правило 0.4).
+Fail-closed: в спайке, если ни один запрещённый сервис не найден или слой
+не вшился — ошибка выхода 1. В FULL_OS проверка denylist не применяется,
+но вшивание слоя остаётся fail-closed. Секретов не содержит (правило 0.4).
 
 Использование: sudo python3 patch_denylist.py <mount> [--dry-run]
 """
@@ -134,28 +141,33 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="показать, что будет изменено")
     args = ap.parse_args()
 
-    root = Path(args.mount) / "system" / "etc" / "init"
-    if not root.is_dir():
-        print(f"FAIL: нет {root} — это system-образ GSI? Проверь монтирование.")
-        sys.exit(1)
+    full_os = (Path(__file__).resolve().parent.parent / "kc" / "FULL_OS.flag").is_file()
 
-    report = {}
-    for rc in sorted(root.rglob("*.rc")):
-        res = patch_file(rc, args.dry_run)
-        if res:
-            report[str(rc)] = res
+    if full_os:
+        print("FULL_OS: denylist НЕ применяется — полная загрузка Android, слой KVANT стартует рядом")
+    else:
+        root = Path(args.mount) / "system" / "etc" / "init"
+        if not root.is_dir():
+            print(f"FAIL: нет {root} — это system-образ GSI? Проверь монтирование.")
+            sys.exit(1)
 
-    if not report:
-        print("FAIL: ни один запрещённый сервис не найден — fail-closed")
-        sys.exit(1)
+        report = {}
+        for rc in sorted(root.rglob("*.rc")):
+            res = patch_file(rc, args.dry_run)
+            if res:
+                report[str(rc)] = res
 
-    for path, names in sorted(report.items()):
-        uniq = []
-        for n in names:
-            if n not in uniq:
-                uniq.append(n)
-        print(f"patched {path}: {', '.join(uniq)}")
-    print("OK: denylist применён" if not args.dry_run else "OK: dry-run завершён")
+        if not report:
+            print("FAIL: ни один запрещённый сервис не найден — fail-closed")
+            sys.exit(1)
+
+        for path, names in sorted(report.items()):
+            uniq = []
+            for n in names:
+                if n not in uniq:
+                    uniq.append(n)
+            print(f"patched {path}: {', '.join(uniq)}")
+        print("OK: denylist применён" if not args.dry_run else "OK: dry-run завершён")
 
     # K-C: слой из scripts/kc (если есть) — тем же sudo-контекстом, той же mount-сессией
     inject_kvant_layer(Path(args.mount), args.dry_run)
