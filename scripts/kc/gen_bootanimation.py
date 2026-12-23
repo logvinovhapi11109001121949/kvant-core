@@ -88,16 +88,17 @@ def main(out_path):
     word_crop = word_layer.crop((gx0, gy0, gx1, gy1))
     word_glow_crop = word_crop.filter(ImageFilter.GaussianBlur(14))
 
-    def stamp(sprite, color, x, y, gain):
-        if gain <= 0.03:
-            return
-        alpha = sprite.getchannel("A").point(lambda v: int(v * min(1.0, gain)))
-        layer = Image.new("RGBA", sprite.size, color + (0,))
-        layer.putalpha(alpha)
-        frame.paste(layer, (int(x) - sprite.width // 2, int(y) - sprite.height // 2), layer)
-
     def frame_render(t, loop):
         frame = bg.copy()
+
+        def stamp(sprite, color, x, y, gain):
+            if gain <= 0.03:
+                return
+            alpha = sprite.getchannel("A").point(lambda v: int(v * min(1.0, gain)))
+            layer = Image.new("RGBA", sprite.size, color + (0,))
+            layer.putalpha(alpha)
+            frame.paste(layer, (int(x) - sprite.width // 2, int(y) - sprite.height // 2), layer)
+
         if loop:
             angle, scale = 0.0, 1.0
             pulse = 0.5 + 0.5 * math.sin(2 * math.pi * t)
@@ -160,25 +161,23 @@ def main(out_path):
             )
         return frame
 
-    intro, loop_f = [], []
-    for i in range(N_INTRO):
-        intro.append(frame_render(i / (N_INTRO - 1), False))
-    for i in range(N_LOOP):
-        loop_f.append(frame_render(i / N_LOOP, True))
-
     import zipfile
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as z:
         z.writestr("desc.txt", f"{W} {H} {FPS}\np 1 0 part0\np 0 0 part1\n")
-        for i, im in enumerate(intro):
+        for i in range(N_INTRO):
+            im = frame_render(i / (N_INTRO - 1), False)
             buf = io.BytesIO()
             im.save(buf, format="PNG")
             z.writestr(f"part0/img_{i:04d}.png", buf.getvalue())
-        for i, im in enumerate(loop_f):
+            del im, buf
+        for i in range(N_LOOP):
+            im = frame_render(i / N_LOOP, True)
             buf = io.BytesIO()
             im.save(buf, format="PNG")
             z.writestr(f"part1/img_{i:04d}.png", buf.getvalue())
+            del im, buf
     print(f"K-D: bootanimation сгенерирован: {out_path} ({out_path.stat().st_size} байт)")
 
 
