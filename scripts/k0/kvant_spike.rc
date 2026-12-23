@@ -1,0 +1,8 @@
+# KVANT W-335a: зонд системного уровня.
+# class core — стартует на 'on boot' без зависимости от zygote/system_server.
+# oneshot: отработал и вышел; для W-335b будет runit-демон с классом core.
+
+service kvant_spike /system/bin/sh /system/kvant/spike.sh
+    class core
+    user root
+    oneshot
