@@ -1,0 +1,258 @@
+# soul/autonomy.yaml — Декларативные правила автономии КВАНТ
+# Priority: defaults < this file < environment variables
+
+# ──────────────────────────────────────────────────────────────
+# BUDGET MANAGER — ресурсные лимиты и квоты
+# ──────────────────────────────────────────────────────────────
+budget:
+  # CPU/MEM limits (fractions of total)
+  cpu:
+    max_percent: 85                    # Hard limit
+    reserved_percent: 15               # Keep free for system
+    burst_allowance_percent: 10        # Short bursts allowed
+    burst_duration_sec: 30
+
+  memory:
+    max_percent: 80                    # Hard limit
+    reserved_percent: 20               # Keep free
+    gc_trigger_percent: 70             # Trigger cleanup
+    swap_allowed: false
+
+  disk:
+    max_percent: 85
+    reserved_gb: 5
+    cleanup_trigger_percent: 80
+
+  network:
+    max_bandwidth_mbps: 1000
+    concurrent_connections: 50
+    request_timeout_sec: 30
+
+  # Token budget (per cycle / per hour / per day)
+  tokens:
+    per_cycle_limit: 8192
+    per_hour_limit: 50000
+    per_day_limit: 200000
+    reserve_for_emergency: 5000
+
+  # Time budget
+  time:
+    max_cycle_sec: 120
+    max_tool_exec_sec: 60
+    min_cycle_interval_sec: 0.5
+    max_idle_sec: 300
+
+  # Task budget
+  tasks:
+    max_parallel: 5
+    max_queue_depth: 50
+    max_retries: 3
+    retry_backoff_base_sec: 2
+
+# ──────────────────────────────────────────────────────────────
+# AUTONOMY RULES — декларативные правила поведения
+# ──────────────────────────────────────────────────────────────
+autonomy:
+  # Уровни автономии (0-4)
+  level: 3  # 0=manual, 1=assist, 2=suggest, 3=auto-safe, 4=full-auto
+
+  # Разрешенные автономные действия по категориям
+  allowed_actions:
+    # Filesystem
+    fs_read: true
+    fs_write: true
+    fs_delete: false              # Требует approval
+    fs_move: true
+    fs_execute: false             # Требует approval
+
+    # Git
+    git_read: true
+    git_commit: true
+    git_push: false               # Требует approval
+    git_merge: true
+    git_rebase: false
+
+    # Docker/K8s
+    docker_pull: true
+    docker_run: false             # Требует approval
+    docker_build: true
+    k8s_read: true
+    k8s_apply: false              # Требует approval
+    k8s_scale: true
+    k8s_delete: false
+
+    # System
+    sys_info: true
+    sys_command: false            # Только safe-whitelist
+    sys_restart_service: false
+    sys_reboot: false
+
+    # Network
+    net_http_get: true
+    net_http_post: false
+    net_ssh: false                # Требует approval
+    net_port_scan: false
+
+    # Memory
+    memory_read: true
+    memory_write: true
+    memory_consolidate: true
+    memory_delete: false
+
+    # Evolution
+    evolution_propose: true
+    evolution_test: true
+    evolution_apply: false        # Требует human approval
+
+  # Условия для повышения/понижения автономии
+  escalation:
+    # Авто-повышение при успехе
+    success_streak_for_level_up: 20
+    # Авто-понижение при ошибках
+    failure_streak_for_level_down: 3
+    # Критические ошибки = немедленное понижение
+    critical_failure_immediate_down: true
+
+  # Безопасность
+  safety:
+    require_approval_for:
+      - "destructive_actions"
+      - "external_network_calls"
+      - "privilege_escalation"
+      - "secret_access"
+      - "production_deploy"
+    honeypot_detection: true
+    anomaly_detection: true
+    max_actions_per_minute: 30
+
+  # Проактивность
+  proactivity:
+    enabled: true
+    min_motivation_threshold: 0.4
+    max_proactive_tasks_per_hour: 3
+    allowed_proactive_types:
+      - "code_cleanup"
+      - "doc_update"
+      - "test_generation"
+      - "refactor_suggestion"
+      - "security_audit"
+      - "performance_check"
+      - "backup_verify"
+      - "log_analysis"
+    forbidden_proactive_types:
+      - "destructive_changes"
+      - "external_communication"
+      - "config_modification"
+
+# ──────────────────────────────────────────────────────────────
+# MOTIVATION DRIVERS — что движет автономией
+# ──────────────────────────────────────────────────────────────
+motivation:
+  # №207: hormone_weights удалены — 0 читателей; гормоны двигаются
+  # yaml-реакциями (№206), веса агрегата не используются.
+
+  # Пороги для проактивных действий
+  thresholds:
+    curiosity_trigger: 0.7
+    satisfaction_low: 0.3
+    stress_high: 0.7
+    energy_low: 0.3
+    focus_high: 0.6
+
+  # №208: затухание гормонов к базовому уровню — экспоненциально, по времени.
+  # События (reactions выше) двигают гормоны, decay возвращает к базе;
+  # читает MotivationMatrix.decay() каждый тик ProactiveScheduler.
+  decay:
+    enabled: true
+    rate_per_hour: 0.2   # за час гормон проходит ~18% пути к базе
+
+  # Реакции на события
+  reactions:
+    task_success:
+      curiosity: +0.02
+      satisfaction: +0.05
+      stress: -0.02
+    task_failure:
+      curiosity: -0.01
+      satisfaction: -0.05
+      stress: +0.05
+    user_praise:
+      satisfaction: +0.1
+      curiosity: +0.02
+    user_criticism:
+      satisfaction: -0.08
+      stress: +0.05
+    idle_timeout:
+      curiosity: +0.05
+      energy: -0.02
+    error_recovery:
+      satisfaction: +0.03
+      stress: -0.03
+
+# ──────────────────────────────────────────────────────────────
+# SCHEDULER CONFIG — ProactiveScheduler настройки
+# ──────────────────────────────────────────────────────────────
+scheduler:
+  enabled: true
+  tick_interval_sec: 60              # Как часто проверять
+  evaluation_window_sec: 300         # Окно для оценки метрик
+  
+  # Типы задач с весами приоритета
+  task_types:
+    code_cleanup:
+      weight: 0.8
+      cooldown_hours: 6
+      requires: ["low_stress", "high_focus"]
+    doc_update:
+      weight: 0.6
+      cooldown_hours: 12
+      requires: ["medium_curiosity"]
+    test_generation:
+      weight: 0.9
+      cooldown_hours: 4
+      requires: ["high_curiosity", "high_energy"]
+    refactor_suggestion:
+      weight: 0.7
+      cooldown_hours: 8
+      requires: ["high_focus", "medium_energy"]
+    security_audit:
+      weight: 1.0
+      cooldown_hours: 24
+      requires: ["high_focus"]
+    performance_check:
+      weight: 0.7
+      cooldown_hours: 12
+      requires: ["medium_energy"]
+    backup_verify:
+      weight: 0.8
+      cooldown_hours: 24
+      requires: ["low_stress"]
+    log_analysis:
+      weight: 0.6
+      cooldown_hours: 6
+      requires: ["high_curiosity", "medium_focus"]
+
+  # Условия запуска (все должны выполняться)
+  launch_conditions:
+    - "autonomy.level >= 3"
+    - "budget.cpu.current < budget.cpu.max_percent * 0.7"
+    - "budget.memory.current < budget.memory.max_percent * 0.7"
+    - "motivation.curiosity > motivation.thresholds.curiosity_trigger"
+    - "motivation.stress < motivation.thresholds.stress_high"
+    - "no_critical_alerts"
+
+# ──────────────────────────────────────────────────────────────
+# LEARNING & ADAPTATION
+# ──────────────────────────────────────────────────────────────
+learning:
+  enabled: true
+  
+  evolution:
+    auto_incubate_improvements: true
+    min_fitness_for_proposal: 0.75
+    max_proposals_per_day: 10
+  
+  memory_consolidation:
+    auto_consolidate: true
+    interval_hours: 6
+    min_importance: 0.4
