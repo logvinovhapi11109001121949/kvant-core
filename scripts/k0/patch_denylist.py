@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""W-335a K0: корректное отключение сервисов Android в init-скриптах образа.
+"""W-335a K0/K-C: патч denylist + инжект несущего слоя KVANT в system-образ.
 
-Вставляет строку `disabled` ПЕРВОЙ строкой внутри блока `service <name> ...`.
-Опция `disabled` действует только внутри блока сервиса: добавление в конец файла
-или редефиниция в другом .rc не работают (см. разбор референса W-335).
+1) Denylist: вставляет строку `disabled` ПЕРВОЙ строкой внутри блока
+   `service <name> ...`. Опция `disabled` действует только внутри блока
+   сервиса: добавление в конец файла или редефиниция в другом .rc не
+   работают (см. разбор референса W-335).
+2) K-C: если в репо есть scripts/kc (слой W-338a v3) — вшивает его:
+   /system/kvant/{kvant-boot.sh,soul/*}, /system/bin/kquant-keeper,
+   /system/etc/init/kvant_boot.rc. Выполняется внутри mount-сессии под sudo.
 
-Fail-closed: если ни один запрещённый сервис не найден — ошибка выхода 1.
+Fail-closed: если ни один запрещённый сервис не найден или слой не вшился —
+ошибка выхода 1. Секретов не содержит (правило 0.4).
 
 Использование: sudo python3 patch_denylist.py <mount> [--dry-run]
 """
 
 import argparse
+import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -66,8 +73,63 @@ def patch_file(path: Path, dry_run: bool):
     return patched
 
 
+def inject_kvant_layer(mount: Path, dry_run: bool):
+    """K-C: вшить слой KVANT (W-338a v3) из scripts/kc, если он есть в репо.
+
+    Возвращает True, если слой вшит/готов к вшиванию, False — если в репо нет
+    scripts/kc (тогда это чистый K0-спайк). Fail-closed при ошибках установки.
+    """
+    src = Path(__file__).resolve().parent.parent / "kc"
+    boot = src / "kvant-boot-sys.sh"
+    keeper = src / "kquant-keeper"
+    soul = src / "soul"
+    rc = src / "kvant_boot.rc"
+    need = [boot, keeper, rc, soul / "autonomy.yaml", soul / "VERSION", soul / "kvant.prop"]
+    missing = [str(p) for p in need if not p.is_file()]
+    if missing:
+        if dry_run:
+            print(f"K-C: слой в репо неполный, пропускаю (нет: {', '.join(missing)})")
+        return False
+
+    if dry_run:
+        print("K-C: слой готов к вшиванию (dry-run образ не меняет)")
+        return True
+
+    sysdir = mount / "system"
+    if not sysdir.is_dir():
+        print(f"FAIL: нет {sysdir} — это system-образ GSI?")
+        sys.exit(1)
+    kv = sysdir / "kvant"
+    (kv / "soul").mkdir(parents=True, exist_ok=True)
+
+    def inst(s, d, mode):
+        shutil.copyfile(s, d)
+        os.chmod(d, mode)
+        os.chown(d, 0, 0)
+        print(f"installed {d} ({oct(mode)})")
+
+    inst(boot, kv / "kvant-boot.sh", 0o755)
+    inst(keeper, sysdir / "bin" / "kquant-keeper", 0o755)
+    for f in ("VERSION", "autonomy.yaml", "kvant.prop"):
+        inst(soul / f, kv / "soul" / f, 0o644)
+    inst(rc, sysdir / "etc" / "init" / "kvant_boot.rc", 0o644)
+
+    for c in (
+        kv / "kvant-boot.sh",
+        sysdir / "bin" / "kquant-keeper",
+        kv / "soul" / "autonomy.yaml",
+        sysdir / "etc" / "init" / "kvant_boot.rc",
+    ):
+        if not c.is_file():
+            print(f"FAIL: после инжекта не появился {c}")
+            sys.exit(1)
+
+    print("OK: слой KVANT (K-C) вшит: /system/kvant, /system/bin/kquant-keeper, kvant_boot.rc")
+    return True
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Отключить запрещённые сервисы в .rc образа")
+    ap = argparse.ArgumentParser(description="Denylist + инжект слоя KVANT в .rc/.img")
     ap.add_argument("mount", help="точка монтирования system-образа")
     ap.add_argument("--dry-run", action="store_true", help="показать, что будет изменено")
     args = ap.parse_args()
@@ -94,6 +156,9 @@ def main():
                 uniq.append(n)
         print(f"patched {path}: {', '.join(uniq)}")
     print("OK: denylist применён" if not args.dry_run else "OK: dry-run завершён")
+
+    # K-C: слой из scripts/kc (если есть) — тем же sudo-контекстом, той же mount-сессией
+    inject_kvant_layer(Path(args.mount), args.dry_run)
 
 
 if __name__ == "__main__":
