@@ -19,7 +19,7 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   spike:
@@ -138,13 +138,21 @@ jobs:
           du -h KVANT-GSI-W335-spike.gz
           sha256sum KVANT-GSI-W335-spike.gz | tee KVANT-GSI-W335-spike.gz.sha256
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: kvant-gsi-w335-spike
-          path: |
-            work/KVANT-GSI-W335-spike.img
-            work/KVANT-GSI-W335-spike.img.sha256
-            work/KVANT-GSI-W335-spike.gz
-            work/KVANT-GSI-W335-spike.gz.sha256
-          if-no-files-found: error
+      # Артефакты Actions упёрлись в квоту хранилища (500 МБ на приватный репо).
+      # Release-ассеты этой квотой не считаются (лимит 2 ГБ на файл, .gz = ~1.2 ГБ).
+      - name: Publish to release
+        if: ${{ inputs.make_dsu_gz }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cd work
+          TAG="w335-spike-r${GITHUB_RUN_NUMBER}"
+          sha_line=$(cat KVANT-GSI-W335-spike.gz.sha256)
+          gh release create "$TAG" \
+            --target "${GITHUB_SHA}" \
+            --title "KVANT-GSI W-335 spike r${GITHUB_RUN_NUMBER}" \
+            --notes "K0 DSU-spike: KVANT-GSI-W335-spike.gz (raw ext4, gzip для DSU-загрузчика). ${sha_line}" \
+            KVANT-GSI-W335-spike.gz KVANT-GSI-W335-spike.gz.sha256 KVANT-GSI-W335-spike.img.sha256
+          echo '--- assets:'
+          gh release view "$TAG" --json assets -q '.assets[].name'
