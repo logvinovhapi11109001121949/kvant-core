@@ -1,0 +1,8 @@
+# K-C (W-335): несущий слой KVANT OS, вшитый в образ.
+# Сервис стартует class core на 'on boot'; kvant-boot сам ждёт готовности /data
+# (sys.boot_completed без system_server не сработает — см. w335_full_plan.md).
+# Секретов не содержит (правило 0.4). seclabel не задаём — avc идёт в отчёт (W-337).
+service kvant_boot /system/bin/sh /system/kvant/kvant-boot.sh
+    class core
+    user root
+    oneshot
