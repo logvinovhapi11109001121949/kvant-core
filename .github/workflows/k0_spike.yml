@@ -94,7 +94,9 @@ jobs:
             exit 1
           fi
 
-      - name: Patch denylist (zygote/system_server/surfaceflinger)
+      # Монтирование, патч, инжект и размонтирование — ОДНИМ шагом:
+      # между шагами mount-состояние не сохраняется (первый прогон упал именно на этом)
+      - name: Patch denylist + inject spike (single mount session)
         run: |
           set -e
           mkdir -p mnt
@@ -102,17 +104,15 @@ jobs:
           trap 'sudo umount mnt || true' EXIT
           sudo python3 scripts/k0/patch_denylist.py mnt --dry-run
           sudo python3 scripts/k0/patch_denylist.py mnt
-
-      - name: Inject spike service
-        run: |
-          set -e
           sudo mkdir -p mnt/system/kvant
           sudo install -m 0755 scripts/k0/spike.sh mnt/system/kvant/spike.sh
           sudo install -m 0644 scripts/k0/kvant_spike.rc mnt/system/etc/init/kvant_spike.rc
-          echo '--- содержимое kvant_spike.rc:'
+          echo '--- kvant_spike.rc:'
           cat mnt/system/etc/init/kvant_spike.rc
-          echo '--- проверка denylist:'
+          echo '--- denylist check:'
           sudo grep -rn 'disabled' mnt/system/etc/init --include='*.rc' | grep -E 'zygote|surfaceflinger|system_server' | head -20
+          echo '--- system/kvant:'
+          sudo ls -la mnt/system/kvant
           sudo umount mnt
           trap - EXIT
 
