@@ -176,7 +176,7 @@ def try_download_bootanim(out: Path):
 
 SEP_CIL_BLOCK = """
 ; --- KVANT OS layer (r12): домен сервисов слоя (W-335/W-340) ---
-; permissive: нарушения логгируются, но не блокируются (W-337)
+; permissive: нарушения логируются, но не блокируются (W-337)
 (type kvant_t)
 (typeattributeset domain (kvant_t))
 (permissive kvant_t)
