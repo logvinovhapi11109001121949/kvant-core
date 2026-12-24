@@ -104,3 +104,33 @@ CHUNK_RE = re.compile(r"(.+\.apk)\.(b64|z64)(?:\.(\d+))?$")
 def decode_apk_dist(dist: Path):
     """W-342: APK в репо — текстовые куски (*.apk.b64.N / *.apk.z64.N).
     Склеиваем, декодируем (z64: base64 -> zlib), сверяем sha256 по SHA256SUMS."""
+    sums = {}
+    sums_path = dist / "SHA256SUMS"
+    if sums_path.is_file():
+        for line in sums_path.read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                sums[parts[1]] = parts[0]
+    chunks = {}
+    for f in sorted(dist.iterdir()):
+        m = CHUNK_RE.match(f.name)
+        if m:
+            chunks.setdefault((m.group(1), m.group(2)), []).append((int(m.group(3) or 0), f))
+    for (apk_name, tag), pieces in sorted(chunks.items()):
+        if (dist / apk_name).is_file():
+            continue
+        try:
+            b64 = "".join(p.read_text(encoding="ascii") for _, p in sorted(pieces))
+            data = base64.b64decode(b64)
+            if tag == "z64":
+                data = zlib.decompress(data)
+        except Exception as e:  # noqa: BLE001
+            print(f"WARN: {apk_name} не декодирован ({e}) — не вшиваю")
+            continue
+        exp = sums.get(apk_name)
+        if exp and hashlib.sha256(data).hexdigest() != exp:
+            print(f"WARN: sha256 {apk_name} не совпал — не вшиваю")
+            continue
+        (dist / apk_name).write_bytes(data)
+        os.chmod(dist / apk_name, 0o644)
+       
