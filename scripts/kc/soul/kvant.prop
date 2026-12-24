@@ -1,12 +1,16 @@
 # kvant.prop — флаги слоя KVANT OS (НЕ системный build.prop — тот не трогаем)
 kvant.layer=W-338a
 kvant.soul=autonomy-v36
-kvant.os.name=KVANT OS
-kvant.os.mode=FULL_OS
-kvant.os.bootanim=kvant_1440x3200
 kvant.base.dir=/data/kvant
 kvant.brain.port=8080
 kvant.llm.port=11435
 kvant.embedder.port=11436
+kvant.reranker.port=11437
+kvant.bridge.port=11438
+# K-D-bridge (W-339 draft): строго localhost, проверка X-KVANT-Token.
+# Токен создаётся на телефоне (правило 0.4): secrets/kvant_bridge.token;
+# в коде/образе секретов нет.
+kvant.bridge.token=/data/kvant/secrets/kvant_bridge.token
+kvant.actions.gate=W-337
 kvant.voice.tts=piper:dmitri
 kvant.voice.stt=vosk:ru-small-0.22
