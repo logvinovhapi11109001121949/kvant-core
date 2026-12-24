@@ -141,4 +141,52 @@ def try_download_bootanim(out: Path):
     if not key:
         return None
     req = subprocess.run(
-        ["c
+        ["curl", "-sS", "--get", "--data-urlencode", "public_key=" + key,
+         "https://cloud-api.yandex.net/v1/disk/public/resources/download"],
+        capture_output=True, text=True,
+    )
+    if req.returncode != 0:
+        print("K-D: cloud-api недоступен — fallback на генератор")
+        return None
+    try:
+        href = json.loads(req.stdout)["href"]
+    except (ValueError, KeyError):
+        print("K-D: не разобрал ответ cloud-api — fallback на генератор")
+        return None
+    dl = subprocess.run(
+        ["curl", "-L", "--fail", "--retry", "3", "--connect-timeout", "30",
+         "-o", str(out), href],
+        capture_output=True, text=True,
+    )
+    if dl.returncode != 0 or not out.is_file():
+        print("K-D: скачать оригинальный bootanimation не удалось — fallback на генератор")
+        return None
+    md5_file = KC_DIR / "bootanim_md5.txt"
+    if md5_file.is_file():
+        expected = md5_file.read_text().strip().split()[0].lower()
+        actual = hashlib.md5(out.read_bytes()).hexdigest()
+        if actual != expected:
+            print(f"FAIL: md5 bootanimation {actual} != {expected} — fail-closed")
+            sys.exit(1)
+        print(f"K-D: bootanimation скачан, md5 ok ({expected})")
+    else:
+        print("K-D: bootanimation скачан (md5-файла нет — пропускаю проверку)")
+    return out
+
+
+SEP_CIL_BLOCK = """
+; --- KVANT OS layer (r12): домен сервисов слоя (W-335/W-340) ---
+; permissive: нарушения логгируются, но не блокируются (W-337)
+(type kvant_t)
+(typeattributeset domain (kvant_t))
+(permissive kvant_t)
+; r12 (W-340): аппаратные ускорители и периферия. Внесены ТОЛЬКО типы, объявленные
+; в базовой plat_sepolicy.cil (проверено grep'ом по базе LineageOS-23.2 GSI).
+; Vendor-специфичные домены (FASTRPC/CDSP/ADSP Hexagon, kgsl-контексты HyperOS) в
+; plat-политику НЕ вносятся: их нет в платформе, secilc сломал бы загрузку политики.
+; Пока kvant_t permissive — доступ не блокируется; правила готовят W-337 (enforcing).
+(allow kvant_t gpu_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow kvant_t dmabuf_heap_device (chr_file (ioctl read write getattr lock map open watch watch_reads)))
+(allow kvant_t dmabuf_heap_device (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow kvant_t dmabuf_system_heap_device (chr_file (ioctl read write getattr lock map open watch watch_reads)))
+(allow kvant_t dmab
