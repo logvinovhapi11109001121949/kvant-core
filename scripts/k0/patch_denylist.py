@@ -238,4 +238,70 @@ def apply_sepolicy(mount: Path, dry_run: bool):
         os.fsync(f.fileno())
     os.chmod(tmp, 0o644)
     try:
-        os.chown
+        os.chown(tmp, 0, 0)
+    except PermissionError:
+        print("WARN: chown не удался (нет root) — владелец не сменён")
+    os.replace(tmp, cil)
+    if "KVANT OS layer (r12)" not in cil.read_text(encoding="utf-8", errors="replace"):
+        print("FAIL: блок r12 не записался в plat_sepolicy.cil")
+        sys.exit(1)
+    print("OK: plat_sepolicy.cil дополнен доменом kvant_t (r12: ускорители + периферия, permissive)")
+
+
+def fix_metadata_rc(mount: Path, dry_run: bool):
+    """r10: 00-fix-metadata.rc ссылается на несуществующий в политике
+    phhsu_daemon — exec умирает. Переводим на наш permissive-домен kvant_t."""
+    p = _sysroot_for(mount) / "etc" / "init" / "00-fix-metadata.rc"
+    if not p.is_file():
+        print("METADATA-RC: 00-fix-metadata.rc не в образе — пропускаю")
+        return
+    if dry_run:
+        print("METADATA-RC: 00-fix-metadata.rc — dry-run")
+        return
+    text = p.read_text(encoding="utf-8", errors="replace")
+    if "phhsu_daemon" not in text:
+        print("METADATA-RC: phhsu_daemon уже отсутствует — пропускаю")
+        return
+    text = text.replace("u:r:phhsu_daemon:s0", "u:r:kvant_t:s0")
+    tmp = p.with_suffix(".rc.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    try:
+        os.chown(tmp, 0, 0)
+    except PermissionError:
+        print("WARN: chown не удался (нет root) — владелец не сменён")
+    os.replace(tmp, p)
+    print("OK: 00-fix-metadata.rc: exec-контекст phhsu_daemon -> kvant_t")
+
+
+def apply_bootanimation(mount: Path, dry_run: bool):
+    if dry_run:
+        print("K-D: bootanimation — dry-run")
+        return
+    tmp = Path("/tmp") / "kvant_bootanimation.zip"
+    src = try_download_bootanim(tmp)
+    if src is None:
+        sys.path.insert(0, str(KC_DIR))
+        try:
+            from gen_bootanimation import main as gen_main
+            gen_main(tmp)
+            src = tmp
+        except SystemExit:
+            raise
+        except Exception as e:
+            print(f"WARN: генератор bootanimation не сработал ({e}) — остаётся заводская анимация GSI")
+            return
+    from debloat_brand import install_bootanim
+    install_bootanim(mount, str(src))
+
+
+def _find_sysroot(mount: Path):
+    """Находит корень system-раздела в образе (раскладки GSI бывают разные)."""
+    roots = [mount / "system", mount]
+    # основной вариант: build.prop в корне system-раздела (+ рядом etc/init)
+    for root in roots:
+        if (root / "build.prop").is_file() and (root / "etc" / "init").is_dir():
+            return root
