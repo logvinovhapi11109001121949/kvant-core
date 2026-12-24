@@ -1,5 +1,5 @@
 # K-C (W-335): загрузчик несущего слоя KVANT OS, ВШИТЫЙ в образ (не KSU-overlay).
-# v4.1 (r12): объединение параллельной r12-реализации (0d76980a) и v4 (7d13d316):
+# v4.2 (r12.1): объединение параллельной r12-реализации (0d76980a) и v4 (7d13d316):
 # (1) идемпотентные системные монтирования в chroot (proc/sysfs/dev, dev/pts,
 # dev/shm с mode=1777, bind /vendor) — без них python3.12 и его библиотеки (ssl,
 # psutil, subprocess, multiprocessing) падают из-за отсутствия /dev/urandom,
@@ -9,8 +9,8 @@
 # brain: exec в sh -c — PID sh равен PID питона, $! достоверен, port_pid как
 # резерв при "уже поднят"; (3) монотонное время ядра /proc/uptime вместо date +%s
 # — RTC на ранней загрузке скакает с 1970; (4) GPU-гейт FULL_OS: ожидание
-# sys.boot_completed (макс 60с, fail-closed) + пауза 20с — llama-server не
-# конкурирует за GPU с zygote/surfaceflinger; (5) LD_LIBRARY_PATH вендорских
+# sys.boot_completed (макс 60с, жёсткий fail-closed, без эвристических пауз)
+# — llama-server не конкурирует за GPU с zygote/surfaceflinger; (5) LD_LIBRARY_PATH вендорских
 # ускорителей (Adreno/Hexagon) из HyperOS-раздела.
 # Секретов не содержит (правило 0.4).
 #
@@ -38,7 +38,6 @@ DATA_WAIT=${KVANT_BOOT_DATA_WAIT:-180}
 # r12: GPU-гейт и лок:
 FULL_OS_FLAG="${FULL_OS_FLAG:-/system/kvant/FULL_OS.flag}"
 BOOT_WAIT_MAX=${KVANT_BOOT_WAIT_MAX:-60}      # таймаут ожидания sys.boot_completed (FULL_OS)
-GPU_SETTLE=${KVANT_BOOT_GPU_SETTLE:-20}       # пауза после boot_completed (FULL_OS)
 LOCK_AGE_MAX=${KVANT_BOOT_LOCK_AGE_MAX:-600}
 
 log(){
@@ -200,26 +199,24 @@ if [ ! -f "$LLAMA_RUN" ]; then
     exit 0
 fi
 
-# --- r12: GPU-гейт (только FULL_OS) — llama не конкурирует за GPU с загрузкой ОС ---
+# --- r12.1: GPU-гейт (только FULL_OS) — жёсткий fail-closed (как 0d76980a):
+# без эвристических пауз; llama стартует ТОЛЬКО после sys.boot_completed=1 ---
 if [ -f "$FULL_OS_FLAG" ]; then
-    if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-        log "FULL_OS: boot_completed=1 — пауза ${GPU_SETTLE}s перед llama (GPU осваивается)"
-        sleep "$GPU_SETTLE"
-    else
+    if [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ]; then
         log "FULL_OS: ждём sys.boot_completed=1 (инференс не должен блокировать surfaceflinger/zygote)"
         i=0
         while [ "$i" -lt $BOOT_WAIT_MAX ]; do
             [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ] && break
             sleep 2; i=$((i+2))
         done
-        if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-            log "FULL_OS: boot_completed=1 после ${i}s — пауза ${GPU_SETTLE}s перед llama"
-            sleep "$GPU_SETTLE"
-        else
+        if [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ]; then
             log "!! FULL_OS: sys.boot_completed не выставился за ${BOOT_WAIT_MAX}s — стек НЕ запускаем (fail-closed)"
             rm -f "$LOCK"
             exit 1
         fi
+        log "FULL_OS: boot_completed=1 после ${i}s — запуск llama без паузы"
+    else
+        log "FULL_OS: boot_completed=1 на входе — запуск llama без паузы"
     fi
 fi
 
