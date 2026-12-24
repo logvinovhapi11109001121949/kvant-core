@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- W-342: Obsidian & Amber system palette. Material You accent + surfaces. -->
+<resources>
+    <!-- accents -->
+    <color name="system_accent1_0">#000000</color>
+    <color name="system_accent1_10">#1a1200</color>
+    <color name="system_accent1_50">#8a5f00</color>
+    <color name="system_accent1_100">#FFB000</color>
+    <color name="system_accent1_200">#FFB000</color>
+    <color name="system_accent1_300">#ffc34d</color>
+    <color name="system_accent1_400">#ffd28a</color>
+    <color name="system_accent1_500">#ffe2b8</color>
+    <color name="system_accent1_600">#fff2d9</color>
+    <color name="system_accent1_700">#000000</color>
+    <color name="system_accent1_800">#000000</color>
+    <color name="system_accent1_900">#000000</color>
+    <color name="system_accent1_1000">#000000</color>
+    <!-- neutral-variant (amber-tinted greys) -->
+    <color name="system_neutral1_0">#000000</color>
+    <color name="system_neutral1_10">#0D0D0D</color>
+    <color name="system_neutral1_50">#2b2b2b</color>
+    <color name="system_neutral1_100">#4a4a4a</color>
+    <color name="system_neutral1_800">#0D0D0D</color>
+    <color name="system_neutral1_900">#0D0D0D</color>
+    <color name="system_neutral1_1000">#000000</color>
+    <color name="system_neutral2_10">#0D0D0D</color>
+    <color name="system_neutral2_50">#2b2b2b</color>
+    <color name="system_neutral2_100">#4a4a4a</color>
+    <color name="system_neutral2_800">#0D0D0D</color>
+    <color name="system_neutral2_900">#0D0D0D</color>
+    <color name="system_neutral2_1000">#000000</color>
+    <!-- legacy framework hooks (pre-12 fallback paths) -->
+    <color name="accent_device_default_light">#FFB000</color>
+    <color name="accent_device_default_dark">#FFB000</color>
+</resources>

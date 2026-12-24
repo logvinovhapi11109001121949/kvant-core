@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- W-342 KvantLauncher: system HOME (obsidian & amber). No internet-implicit
+     permissions beyond loopback usage; token read at runtime, never compiled in. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.kvant.launcher"
+    android:versionCode="1"
+    android:versionName="1.0-w342"
+    android:hardwareAccelerated="true">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application
+        android:label="KVANT"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true">
+        <!-- cleartext: loopback-only traffic to 127.0.0.1 (local KVANT web_ui) -->
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:stateNotNeeded="true"
+            android:configChanges="orientation|keyboardHidden|screenSize|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

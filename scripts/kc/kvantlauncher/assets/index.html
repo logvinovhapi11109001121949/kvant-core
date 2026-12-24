@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<!-- W-342 KvantLauncher shell UI: Obsidian & Amber (#000000/#0D0D0D/#FFB000).
+     Loopback-only: KVANT web_ui on http://127.0.0.1:8086 (+ WebSocket /ws?token=).
+     Fail-closed: without token/localhost availability the shell stays view-only. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>KVANT</title>
+<style>
+  :root { --bg:#000000; --panel:#0D0D0D; --amber:#FFB000; --amber-dim:#926400; --text:#E8E2D4; }
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; overflow:hidden; background:var(--bg); color:var(--text);
+    font-family:'monospace'; }
+  #app { display:flex; flex-direction:column; height:100%; padding:24px 20px calc(18px + env(safe-area-inset-bottom)); }
+  .head { text-align:center; font-size:13px; letter-spacing:.35em; color:var(--amber-dim); padding:8px 0 2px; }
+  .sphere-wrap { flex:0 0 40vh; display:flex; align-items:center; justify-content:center; }
+  canvas#sphere { width:min(76vw,42vh); height:min(76vw,42vh); }
+  .feed { flex:1 1 auto; overflow-y:auto; display:flex; flex-direction:column; gap:10px; scrollbar-width:none; }
+  .feed::-webkit-scrollbar { display:none; }
+  .card { background:var(--panel); border:1px solid #1c1508; border-radius:16px; padding:14px 16px; }
+  .card h3 { font-size:12px; letter-spacing:.18em; color:var(--amber-dim); margin-bottom:8px; font-weight:400; }
+  .card .txt { font-size:14px; line-height:1.45; white-space:pre-wrap; }
+  .tele { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .bar { height:6px; background:#141414; border-radius:3px; overflow:hidden; margin:6px 0 2px; }
+  .bar > i { display:block; height:100%; background:linear-gradient(90deg,var(--amber-dim),var(--amber)); border-radius:3px; width:0%; transition:width .6s; }
+  .row { display:flex; justify-content:space-between; font-size:12px; }
+  .row b { color:var(--amber); font-weight:400; }
+  .pill { display:inline-block; padding:2px 10px; border:1px solid var(--amber-dim); border-radius:999px; font-size:11px; color:var(--amber); }
+  #omni { flex:0 0 auto; margin-top:12px; display:flex; gap:10px; align-items:center;
+    background:var(--panel); border:1px solid #241a06; border-radius:999px; padding:8px 10px 8px 18px; }
+  #omni input { flex:1; background:transparent; border:0; outline:0; color:var(--text); font-size:15px; font-family:inherit; }
+  #mic { width:44px; height:44px; border-radius:50%; border:1px solid var(--amber-dim);
+    background:radial-gradient(circle at 50% 45%, #2a1e05, #0D0D0D); color:var(--amber); font-size:17px; }
+  #mic.listening { box-shadow:0 0 0 3px rgba(255,176,0,.35); }
+  #drawer { position:fixed; inset:0; backdrop-filter:blur(22px); -webkit-backdrop-filter:blur(22px);
+    background:rgba(0,0,0,.55); opacity:0; pointer-events:none; transition:opacity .25s; z-index:10;
+    display:flex; flex-direction:column; padding:36px 24px calc(20px + env(safe-area-inset-bottom)); }
+  #drawer.open { opacity:1; pointer-events:auto; }
+  #drawer input { background:#0D0D0D; border:1px solid #241a06; color:var(--text); border-radius:999px;
+    padding:10px 18px; margin-bottom:18px; font-size:15px; outline:none; font-family:inherit; }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:18px; overflow-y:auto; }
+  .app { text-align:center; font-size:11px; color:var(--text); cursor:pointer; }
+  .app .ic { width:54px; height:54px; margin:0 auto 6px; border-radius:14px; background:#0D0D0D;
+    border:1px solid #241a06; display:flex; align-items:center; justify-content:center; color:var(--amber); font-size:20px; }
+  #grip { position:absolute; top:10px; left:50%; transform:translateX(-50%); width:64px; height:4px; border-radius:2px; background:var(--amber-dim); opacity:.6; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="head">KVANT OS</div>
+  <div class="sphere-wrap"><canvas id="sphere"></canvas></div>
+  <div class="feed">
+    <div class="card"><h3>СВОДКА</h3><div class="txt" id="brief">…</div></div>
+    <div class="card"><h3>ТЕЛЕМЕТРИЯ</h3>
+      <div class="tele">
+        <div><div class="row"><span>QWEN 9B</span><b id="llm">—</b></div><div class="bar"><i id="b_llm"></i></div></div>
+        <div><div class="row"><span>ОЗУ</span><b id="ram">—</b></div><div class="bar"><i id="b_ram"></i></div></div>
+        <div><div class="row"><span>CPU</span><b id="cpu">—</b></div><div class="bar"><i id="b_cpu"></i></div></div>
+        <div><div class="row"><span>TEMP</span><b id="temp">—</b></div><div class="bar"><i id="b_temp"></i></div></div>
+      </div>
+      <div style="margin-top:8px"><span class="pill" id="tor">TOR: —</span> <span class="pill" id="bridge">BRIDGE: —</span></div>
+    </div>
+  </div>
+  <div id="omni">
+    <input id="cmd" placeholder="спросить Кванта…" autocomplete="off">
+    <button id="mic">◉</button>
+  </div>
+</div>
+<div id="drawer"><div id="grip"></div>
+  <input id="appSearch" placeholder="поиск приложений">
+  <div class="grid" id="apps"></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const AMBER = "#FFB000", DIM = "#926400";
+let token = (window.KvantBridge && window.KvantBridge.getToken) ? window.KvantBridge.getToken() : "";
+const auth = (t) => t ? { headers: { "X-KVANT-Token": token } } : {};
+
+/* — живая сфера: янтарные волны — */
+const cv = $("sphere"), cx2 = cv.getContext("2d");
+let voice = 0.0;             // 0..1: голосовая активность (ws /state)
+let think = 0.0;             // 0..1: статус генерации
+function drawSphere(ts) {
+  const dpr = window.devicePixelRatio || 1;
+  const S = Math.min(cv.clientWidth, cv.clientHeight);
+  if (cv.width !== S * dpr) { cv.width = cv.height = S * dpr; }
+  cx2.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cx2.clearRect(0, 0, S, S);
+  const c = S / 2, t = ts / 1000;
+  const breathe = 1 + 0.03 * Math.sin(t * 1.1) + voice * 0.10 + think * 0.06;
+  for (let k = 0; k < 3; k++) {
+    const r = S * (0.30 + 0.055 * k) * breathe;
+    cx2.beginPath();
+    for (let a = 0; a <= Math.PI * 2 + .01; a += Math.PI / 48) {
+      const wob = Math.sin(a * 5 + t * (1.3 + k * .4) + k * 2) * (S * .012 + voice * S * .035);
+      const x = c + (r + wob) * Math.cos(a), y = c + (r + wob) * Math.sin(a) * 1.0;
+      a === 0 ? cx2.moveTo(x, y) : cx2.lineTo(x, y);
+    }
+    cx2.strokeStyle = k === 0 ? AMBER : DIM;
+    cx2.globalAlpha = k === 0 ? .95 : .38;
+    cx2.lineWidth = k === 0 ? 2.2 : 1.1;
+    cx2.stroke();
+  }
+  const core = S * (0.055 + think * 0.02 + voice * 0.03);
+  const g = cx2.createRadialGradient(c, c, 0, c, c, core * 2.2);
+  g.addColorStop(0, "rgba(255,176,0," + (0.55 + 0.3 * think) + ")");
+  g.addColorStop(1, "rgba(255,176,0,0)");
+  cx2.globalAlpha = 1; cx2.fillStyle = g;
+  cx2.beginPath(); cx2.arc(c, c, core * 2.2, 0, 7); cx2.fill();
+  requestAnimationFrame(drawSphere);
+}
+requestAnimationFrame(drawSphere);
+
+/* — WS: статус генерации/голоса (fail-closed: без токена — только вид) — */
+let ws = null, wsTimer = null;
+function connect() {
+  if (!("WebSocket" in window)) return;
+  try {
+    ws = new WebSocket("ws://127.0.0.1:8086/ws" + (token ? "?token=" + encodeURIComponent(token) : ""));
+    ws.onmessage = (e) => {
+      try {
+        const s = JSON.parse(e.data);
+        voice = Math.min(1, s.voice_level || 0);
+        think = s.thinking ? 1 : 0;
+        $("llm").textContent = s.llm ? "UP" : "DOWN";
+        $("tor").textContent = "TOR: " + (s.tor ? "ON" : "OFF");
+        $("bridge").textContent = "BRIDGE: " + (s.bridge ? "OK" : "—");
+      } catch (err) {}
+    };
+    ws.onclose = ws.onerror = () => { ws = null; };
+  } catch (e) {}
+}
+wsTimer = setInterval(connect, 5000); connect();
+
+/* — телеметрия: локальные счётчики + бэкенд — */
+async function refresh() {
+  let d = {};
+  try { if (window.KvantBridge) d = JSON.parse(window.KvantBridge.getDeviceStats() || "{}"); } catch (e) {}
+  const pct = (a, b) => (b > 0 ? Math.min(100, Math.round(a / b * 100)) : 0);
+  const ramUsed = pct((d.ram_total_kb || 0) - (d.ram_avail_kb || 0), d.ram_total_kb || 0);
+  $("ram").textContent = ramUsed ? ramUsed + "%" : "—";
+  $("b_ram").style.width = ramUsed + "%";
+  const cpu = Math.round((d.cpu_load || 0) * 100);
+  $("cpu").textContent = cpu + "%"; $("b_cpu").style.width = cpu + "%";
+  const temp = (d.temp_c || 0);
+  $("temp").textContent = temp ? temp.toFixed(1) + "°C" : "—";
+  $("b_temp").style.width = Math.min(100, Math.round(temp / 50 * 100)) + "%";
+  try {
+    const r = await fetch("http://127.0.0.1:8086/api/brief", auth());
+    if (r.ok) $("brief").textContent = (await r.text()).slice(0, 600);
+    else $("brief").textContent = "web_ui недоступен (view-only)";
+  } catch (e) { $("brief").textContent = "web_ui недоступен (view-only)"; }
+  setTimeout(refresh, 15000);
+}
+refresh();
+
+/* — omni-bar — */
+async function send() {
+  const v = $("cmd").value.trim(); if (!v) return;
+  $("cmd").value = "";
+  try {
+    await fetch("http://127.0.0.1:8086/api/command", {
+      method: "POST", ...auth(),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cmd: v })
+    });
+  } catch (e) {}
+}
+$("cmd").addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+
+/* — app drawer: свайп вверх от нижней трети — */
+let sy = null;
+addEventListener("touchstart", (e) => { sy = e.touches[0].clientY; }, { passive: true });
+addEventListener("touchend", (e) => {
+  if (sy === null) return;
+  if (sy > innerHeight * 0.62 && sy - e.changedTouches[0].clientY > 90) openDrawer(true);
+  sy = null;
+}, { passive: true });
+function openDrawer(o) { $("drawer").classList.toggle("open", o); if (o) renderApps(); }
+function renderApps() {
+  let apps = [];
+  try { apps = JSON.parse(window.KvantBridge.getApps() || "[]"); } catch (e) {}
+  const q = ($("appSearch").value || "").toLowerCase();
+  $("apps").innerHTML = "";
+  apps.filter(a => !q || a.label.toLowerCase().includes(q)).slice(0, 48).forEach(a => {
+    const d = document.createElement("div");
+    d.className = "app";
+    d.innerHTML = '<div class="ic">' + a.label.charAt(0).toUpperCase() + "</div>" + a.label;
+    d.onclick = () => { window.KvantBridge.launchApp(a.pkg); openDrawer(false); };
+    $("apps").appendChild(d);
+  });
+}
+$("appSearch").addEventListener("input", renderApps);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") openDrawer(false); });
+</script>
+</body>
+</html>
