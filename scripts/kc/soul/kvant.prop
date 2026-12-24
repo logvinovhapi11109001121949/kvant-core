@@ -9,7 +9,7 @@ kvant.brain.port=8080
 kvant.llm.port=11435
 kvant.embedder.port=11436
 kvant.reranker.port=11437
-kvant.bridge.port=11438
+kvant.bridge.port=11440
 # K-D-bridge (W-339 draft): строго localhost, проверка X-KVANT-Token.
 # Токен создаётся на телефоне (правило 0.4): secrets/kvant_bridge.token;
 # в коде/образе секретов нет.

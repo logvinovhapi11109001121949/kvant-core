@@ -1,5 +1,5 @@
 // W-342 KvantOverlay — floating KVANT status bubble (Eta/Dynamic-Island style).
-// Shows KVANT's current thought/action state while the bridge (11438) drives the
+// Shows KVANT's current thought/action state while the bridge (11440) drives the
 // screen, with an emergency STOP. Loopback-only + token from bridge.token.
 package com.kvant.overlay;
 
@@ -28,7 +28,7 @@ import java.nio.file.Paths;
 
 public class KvantOverlayService extends Service {
 
-    private static final String BRIDGE = "http://127.0.0.1:11438";
+    private static final String BRIDGE = "http://127.0.0.1:11440";
     private static final String TOKEN_FILE = "/data/kvant/config/bridge.token";
     private static final String CH = "kvant_overlay";
 

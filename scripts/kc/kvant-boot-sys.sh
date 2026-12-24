@@ -78,6 +78,13 @@ if [ -x "$KEEPER" ] && ! pgrep -f "kquant-keeper" >/dev/null 2>&1; then
     log "keeper запущен (режим наблюдения)"
 fi
 
+# --- helper: монотонное время ядра (r12) ---
+# RTC на ранней загрузке может скакать с 1970 (до синхронизации NTP), поэтому все
+# интервалы меряем по /proc/uptime (целые секунды до точки).
+now_uptime(){
+    cut -d. -f1 /proc/uptime 2>/dev/null || echo 0
+}
+
 # --- этап 4: лок от дублей ---
 LOCK="$KVANT_BASE_DIR/state/boot_running"
 NOW=$(now_uptime)
@@ -98,13 +105,6 @@ echo "$NOW" > "$LOCK"
 # r12: сброс устаревших pid-файлов сразу после lock-гейта — исключает ложные
 # тревоги в alerts.jsonl после перезагрузки (pid прошлого бута не валиден).
 rm -f "$KVANT_BASE_DIR/state/llama-server.pid" "$KVANT_BASE_DIR/state/kvant-brain.pid" 2>/dev/null || true
-
-# --- helper: монотонное время ядра (r12) ---
-# RTC на ранней загрузке может скакать с 1970 (до синхронизации NTP), поэтому все
-# интервалы меряем по /proc/uptime (целые секунды до точки).
-now_uptime(){
-    cut -d. -f1 /proc/uptime 2>/dev/null || echo 0
-}
 
 # r12: PID-синхронизация (атомарная запись: .tmp + mv)
 write_pid_atomic(){
@@ -227,7 +227,7 @@ export LD_LIBRARY_PATH="/vendor/lib64:/vendor/lib64/hw:/odm/lib64${LD_LIBRARY_PA
 log "gpu: LD_LIBRARY_PATH дополнен вендорскими путями ускорителей"
 
 # --- этап 6: llama-server на Android-сайде ---
-if ! port_listen 11435; then
+if ! port_listen "$LLAMA_PORT"; then
     log "llama: запуск (run-скрипт через sh, shebang игнорируется)"
     ( KVANT_BASE_DIR="$KVANT_BASE_DIR" \
       PREFIX=/data/kvant/.kvsvc \
