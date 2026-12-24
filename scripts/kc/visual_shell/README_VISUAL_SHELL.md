@@ -10,14 +10,14 @@
                                     │
                  /system/kvant/soul ┘ (порты: 8080 brain, 11435 llama,
                                        11436 embedder, 11437 reranker,
-                                       11438 мост, 8086 web_ui)
+                                       11440 мост, 8086 web_ui)
 
 KvantLauncher (HOME, /system/app) ─┐
   WebView fullscreen (HW accel)    │  HTTP  + WebSocket
   assets/index.html                ├──────> 127.0.0.1:8086 (web_ui.py)
   sphere/feed/telemetry/omni-bar   │        X-KVANT-Token: bridge.token
   app drawer (JS bridge)           │
-KvantOverlay (SYSTEM_ALERT_WINDOW) ┤  GET/POST 127.0.0.1:11438 (мост)
+KvantOverlay (SYSTEM_ALERT_WINDOW) ┤  GET/POST 127.0.0.1:11440 (мост)
   floating bubble + СТОП           │        X-KVANT-Token: bridge.token
 KvantThemeOverlay (RRO)            ┘
   /product/overlay — перекрывает Material You палитру платформы
@@ -93,5 +93,5 @@ dist/                                   # артефакты APK (не комм�
   включено; на слабых графиках выпадет на полупрозрачный фон (не ломается);
 - голосовой активатор omni-bar пока триггерит захват через web_ui-канал (Vosk/Piper
   остаются на бэкенде, W-337 гейт `VOICE_ENABLED` — решение владельца);
-- статусные поля сферы читают поллингом `/status` моста (11438); полей WebSocket
+- статусные поля сферы читают поллингом `/status` моста (11440); полей WebSocket
   `voice_level/thinking/llm/tor/bridge` нужно проверить на реальном web_ui (r14).
