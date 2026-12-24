@@ -98,6 +98,26 @@ def inject_kvant_layer(mount: Path, dry_run: bool):
         inst(soul / f, kv / "soul" / f, 0o644)
     inst(rc, sysdir / "etc" / "init" / "kvant_boot.rc", 0o644)
 
+    # r12 (W-340): голосовой контур + флаг FULL_OS (мягкая установка — новые
+    # артефакты не обязательны для вшитого слоя r11-совместимости).
+    voice_rc = KC_DIR / "kvant_voice.rc"
+    voice_boot = KC_DIR / "voice_boot.sh"
+    flag = KC_DIR / "FULL_OS.flag"
+    if voice_rc.is_file():
+        inst(voice_rc, sysdir / "etc" / "init" / "kvant_voice.rc", 0o644)
+    else:
+        print("WARN: kvant_voice.rc нет в репо — голосовой контур r12 не вшивается")
+    if voice_boot.is_file():
+        inst(voice_boot, kv / "voice_boot.sh", 0o755)
+    else:
+        print("WARN: voice_boot.sh нет в репо — контур r12 не вшивается")
+    # Флаг FULL_OS вшивается только если сборка FULL_OS (флаг определяет режим).
+    if flag.is_file():
+        inst(flag, kv / "FULL_OS.flag", 0o644)
+        print("K-C: FULL_OS.flag вшит в /system/kvant (режим полной ОС)")
+    else:
+        print("K-C: спайк-режим — FULL_OS.flag не вшивается")
+
     for c in (
         kv / "kvant-boot.sh",
         sysdir / "bin" / "kquant-keeper",
@@ -155,11 +175,28 @@ def try_download_bootanim(out: Path):
 
 
 SEP_CIL_BLOCK = """
-; --- KVANT OS layer (r10): домен сервисов слоя (W-335) ---
+; --- KVANT OS layer (r12): домен сервисов слоя (W-335/W-340) ---
 ; permissive: нарушения логируются, но не блокируются (W-337)
 (type kvant_t)
 (typeattributeset domain (kvant_t))
 (permissive kvant_t)
+; r12 (W-340): аппаратные ускорители и периферия. Внесены ТОЛЬКО типы, объявленные
+; в базовой plat_sepolicy.cil (проверено grep'ом по базе LineageOS-23.2 GSI).
+; Vendor-специфичные домены (FASTRPC/CDSP/ADSP Hexagon, kgsl-контексты HyperOS) в
+; plat-политику НЕ вносятся: их нет в платформе, secilc сломал бы загрузку политики.
+; Пока kvant_t permissive — доступ не блокируется; правила готовят W-337 (enforcing).
+(allow kvant_t gpu_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow kvant_t dmabuf_heap_device (chr_file (ioctl read write getattr lock map open watch watch_reads)))
+(allow kvant_t dmabuf_heap_device (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow kvant_t dmabuf_system_heap_device (chr_file (ioctl read write getattr lock map open watch watch_reads)))
+(allow kvant_t dmabuf_system_secure_heap_device (chr_file (ioctl read write getattr lock map open watch watch_reads)))
+(allow kvant_t graphics_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow kvant_t video_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow kvant_t video_device (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow kvant_t audio_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow kvant_t audio_device (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow kvant_t vendor_file (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow kvant_t vendor_file (file (ioctl read getattr lock map open watch watch_reads)))
 """
 
 
@@ -180,10 +217,20 @@ def apply_sepolicy(mount: Path, dry_run: bool):
         print("SEPOLICY: kvant_t — dry-run")
         return
     text = cil.read_text(encoding="utf-8", errors="replace")
-    if "(type kvant_t)" in text:
-        print("SEPOLICY: kvant_t уже есть")
+    if "KVANT OS layer (r12)" in text:
+        print("SEPOLICY: kvant_t r12 уже есть")
         return
-    text += SEP_CIL_BLOCK
+    if "(type kvant_t)" in text:
+        # legacy r10-блок (сервисы слоя без права на ускорители) — заменяем на r12
+        legacy = re.search(r"; --- KVANT OS layer \(r10\).*\Z", text, re.S)
+        if legacy:
+            text = text[: legacy.start()] + SEP_CIL_BLOCK
+            print("SEPOLICY: блок kvant_t обновлён r10 -> r12")
+        else:
+            print("SEPOLICY: kvant_t есть, legacy-блок не найден — пропускаю (fail-closed)")
+            return
+    else:
+        text += SEP_CIL_BLOCK
     tmp = cil.with_name(cil.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
@@ -195,10 +242,10 @@ def apply_sepolicy(mount: Path, dry_run: bool):
     except PermissionError:
         print("WARN: chown не удался (нет root) — владелец не сменён")
     os.replace(tmp, cil)
-    if "(type kvant_t)" not in cil.read_text(encoding="utf-8", errors="replace"):
-        print("FAIL: kvant_t не записался в plat_sepolicy.cil")
+    if "KVANT OS layer (r12)" not in cil.read_text(encoding="utf-8", errors="replace"):
+        print("FAIL: блок r12 не записался в plat_sepolicy.cil")
         sys.exit(1)
-    print("OK: plat_sepolicy.cil дополнен доменом kvant_t (permissive)")
+    print("OK: plat_sepolicy.cil дополнен доменом kvant_t (r12: ускорители + периферия, permissive)")
 
 
 def fix_metadata_rc(mount: Path, dry_run: bool):
