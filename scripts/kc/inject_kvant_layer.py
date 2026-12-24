@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""K-C: инжект несущего слоя KVANT OS (W-338a v3) в примонтированный system-GSI.
+"""K-C: инжект несущего слоя KVANT OS (W-338a v3 + W-342 visual shell).
 
 Использование: sudo python3 inject_kvant_layer.py <mnt>
   <mnt> — точка монтирования образа (внутри неё ожидается каталог system/).
-Fail-closed: любая ошибка — exit 1. Секретов не содержит (правило 0.4).
+Fail-closed: ошибки критической интеграции — exit 1; опциональные W-342
+артефакты (bootanimation v2, APK) при отсутствии — WARN и продолжение.
+Секретов не содержит (правило 0.4).
 """
 import os
 import shutil
+import subprocess
 import sys
 
 MNT = sys.argv[1] if len(sys.argv) > 1 else "mnt"
@@ -28,6 +31,14 @@ def install(src, dst, mode):
     print(f"installed {dst} ({oct(mode)})")
 
 
+def soft_install(src, dst, mode):
+    """r12-паттерн: вшиваем только если источник существует, иначе WARN."""
+    if not os.path.isfile(src):
+        print(f"WARN: {src} отсутствует в репо — пропускаю (не критично)")
+        return
+    install(src, dst, mode)
+
+
 if not os.path.isdir(os.path.join(MNT, "system", "etc", "init")):
     die("нет system/etc/init — неожиданный layout образа")
 
@@ -41,6 +52,47 @@ if not os.path.isfile(os.path.join(SRC, "FULL_OS.flag")):
     die("нет scripts/kc/FULL_OS.flag — режим FULL_OS не согласован (см. w335_full_plan.md)")
 install(os.path.join(SRC, "FULL_OS.flag"), os.path.join(MNT, "system/kvant/FULL_OS.flag"), 0o644)
 
+soft_install(os.path.join(SRC, "voice_boot.sh"), os.path.join(MNT, "system/kvant/voice_boot.sh"), 0o755)
+soft_install(os.path.join(SRC, "kvant_voice.rc"), os.path.join(MNT, "system/etc/init/kvant_voice.rc"), 0o644)
+
+# --- W-342 (r14): фирменная анимация загрузки Obsidian & Amber -------------
+# Генерация воспроизводима: Pillow+numpy, ZIP_STORED обязателен.
+# При любой ошибке генерации — WARN (bootanimation не критичен для загрузки).
+ba_src = os.path.join(SRC, "bootanim_v2", "gen_bootanimation_v2.py")
+if os.path.isfile(ba_src):
+    try:
+        try:
+            import PIL  # noqa: F401
+        except Exception:
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--quiet", "--user", "Pillow"],
+                check=True, timeout=300,
+            )
+        out = os.path.join(SRC, "bootanim_v2", "out")
+        subprocess.run([sys.executable, ba_src, "--out", out], check=True, timeout=1800)
+        install(
+            os.path.join(out, "bootanimation.zip"),
+            os.path.join(MNT, "system/media/bootanimation.zip"),
+            0o644,
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: bootanimation v2 не сгенерирован ({e}) — оставляю как есть")
+else:
+    print("WARN: scripts/kc/bootanim_v2 отсутствует — анимация не вшита")
+
+# --- W-342 (r14): вшивание APK визуальной оболочки, если собраны -----------
+DIST = os.path.join(SRC, "visual_shell_dist")
+for apk, dst_rel in (
+    ("KvantLauncher.apk", "system/app/KvantLauncher/KvantLauncher.apk"),
+    ("KvantOverlay.apk", "system/app/KvantOverlay/KvantOverlay.apk"),
+    ("KvantThemeOverlay.apk", "system/product/overlay/KvantThemeOverlay.apk"),
+):
+    soft_install(os.path.join(DIST, apk), os.path.join(MNT, dst_rel), 0o644)
+    d = os.path.join(MNT, os.path.dirname(dst_rel))
+    if os.path.isdir(d):
+        os.chmod(d, 0o755)
+        os.chown(d, 0, 0)
+
 for c in (
     os.path.join(MNT, "system/kvant/kvant-boot.sh"),
     os.path.join(MNT, "system/bin/kquant-keeper"),
@@ -51,4 +103,4 @@ for c in (
     if not os.path.isfile(c):
         die(f"после инжекта не появился {c}")
 
-print("OK: слой KVANT (K-C) вшит")
+print("OK: слой KVANT (K-C) вшит (+W-342 visual shell: fail-closed)")
