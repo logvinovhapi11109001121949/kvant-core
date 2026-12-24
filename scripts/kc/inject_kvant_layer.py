@@ -37,6 +37,20 @@ for f in ("VERSION", "autonomy.yaml", "kvant.prop"):
     install(os.path.join(SRC, "soul", f), os.path.join(MNT, "system/kvant/soul", f), 0o644)
 install(os.path.join(SRC, "kvant_boot.rc"), os.path.join(MNT, "system/etc/init/kvant_boot.rc"), 0o644)
 
+# r12 (W-340): голосовой контур + флаг FULL_OS (мягкая установка).
+def soft_install(src, dst, mode, label):
+    if os.path.isfile(src):
+        install(src, dst, mode)
+    else:
+        print(f"WARN: {label} нет в репо — {os.path.basename(dst)} не вшивается")
+
+soft_install(os.path.join(SRC, "kvant_voice.rc"),
+             os.path.join(MNT, "system/etc/init/kvant_voice.rc"), 0o644, "kvant_voice.rc")
+soft_install(os.path.join(SRC, "voice_boot.sh"),
+             os.path.join(MNT, "system/kvant/voice_boot.sh"), 0o755, "voice_boot.sh")
+soft_install(os.path.join(SRC, "FULL_OS.flag"),
+             os.path.join(MNT, "system/kvant/FULL_OS.flag"), 0o644, "FULL_OS.flag")
+
 for c in (
     os.path.join(MNT, "system/kvant/kvant-boot.sh"),
     os.path.join(MNT, "system/bin/kquant-keeper"),
