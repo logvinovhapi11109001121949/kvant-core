@@ -360,4 +360,65 @@ def resolve_build_tag() -> str:
         )
         nums = []
         for line in out.stdout.splitlines():
-  
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            m = re.fullmatch(r"refs/tags/w335-spike-r(\d+)", parts[1])
+            if m:
+                nums.append(int(m.group(1)))
+        if nums:
+            nxt = f"r{max(nums) + 1}"
+            print(f"BUILD-TAG: максимальный тег в origin r{max(nums)} — используем {nxt}")
+            return nxt
+    except Exception as e:
+        print(f"WARN: ls-remote не сработал ({e})")
+    try:
+        import json as _json
+        import urllib.request
+        req = urllib.request.Request(
+            "https://api.github.com/repos/logvinovhapi11109001121949/kvant-core/releases?per_page=1",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "kvant-core"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as r:
+            rel = _json.load(r)
+        tag = rel[0]["tag_name"]
+        m = re.fullmatch(r"w335-spike-r(\d+)", tag)
+        if m:
+            nxt = f"r{int(m.group(1)) + 1}"
+            print(f"BUILD-TAG: последний релиз {tag} — используем {nxt}")
+            return nxt
+    except Exception as e:
+        print(f"WARN: не удалось определить номер сборки из релизов ({e}) — тег 'r-dev'")
+    return "r-dev"
+
+
+def apply_full_os_branding(mount: Path, dry_run: bool, build_tag: str):
+    """K-D: брендинг KVANT OS + debloat + bootanimation (только FULL_OS)."""
+    if dry_run:
+        print("K-D: брендинг/debloat/bootanimation — dry-run, образ не меняется")
+        return
+    sysroot = _find_sysroot(mount)
+    print(f"K-D: корень system: {sysroot}")
+    if not (sysroot / "etc" / "init").is_dir():
+        print(f"FAIL: нет {sysroot / 'etc' / 'init'} — неожиданная раскладка образа")
+        sys.exit(1)
+    build_prop = sysroot / "build.prop"
+    if not build_prop.is_file():
+        alt = sysroot / "etc" / "build.prop"
+        if alt.is_file():
+            build_prop = alt
+        else:
+            print(f"FAIL: нет {build_prop} — брендинг не применить")
+            sys.exit(1)
+
+    sys.path.insert(0, str(KC_DIR))
+    from debloat_brand import debloat, rewrite_build_prop
+    rewrite_build_prop(build_prop, build_tag)
+    debloat(mount)
+    apply_bootanimation(mount, dry_run)
+    print(f"OK: K-D брендинг KVANT OS применён ({build_tag})")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Denylist + инжект слоя KVANT + брендинг KVANT OS")
+    
