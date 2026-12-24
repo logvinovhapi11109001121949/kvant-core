@@ -44,4 +44,32 @@ def sysroot(mnt: Path) -> Path:
 
 
 def bootanim_v2(mnt: Path, dry: bool):
-    """W-3
+    """W-342a: фирменная анимация Obsidian & Amber (270 кадров, ZIP_STORED).
+
+    Полный рендер ~26 МиБ — помещается в бюджет свободных блоков ext4 после
+    удаления K-D анимации (42 МиБ). Память: GitHub runner 7 ГиБ.
+    """
+    gen = SRC / "bootanim_v2" / "gen_bootanimation_v2.py"
+    if not gen.is_file():
+        print("WARN: scripts/kc/bootanim_v2 отсутствует — анимация v2 не вшита")
+        return
+    if dry:
+        print("W-342a: bootanimation v2 (1440x3200@60, part0=90 part1=180) — dry-run")
+        return
+    try:
+        try:
+            import PIL  # noqa: F401
+        except Exception:
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--quiet", "--user", "Pillow"],
+                check=True, timeout=300,
+            )
+        out = SRC / "bootanim_v2" / "out"
+        subprocess.run([sys.executable, str(gen), "--out", str(out)], check=True, timeout=1800)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: bootanimation v2 не сгенерирован ({e}) — оставляю K-D анимацию")
+        return
+    src = out / "bootanimation.zip"
+    if not src.is_file():
+        print("WARN: bootanimation.zip v2 не найден — оставляю K-D анимацию")
+        r
