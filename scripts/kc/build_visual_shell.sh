@@ -29,17 +29,33 @@ build_apk() { # $1 module dir  $2 package  $3 out apk
   local resargs=()
   if [ -d "$dir/res" ]; then
     aapt2 compile --dir "$dir/res" -o "$objs/res.zip"
-    resargs=(-R "$objs/res.zip")
+    resargs=(-R "$objs/res.zip" --auto-add-overlay)
+  fi
+  local assetargs=()
+  if [ -d "$dir/assets" ]; then
+    assetargs=(-A "$dir/assets")
   fi
   aapt2 link -o "$objs/base.apk" -I "$ANDROID_JAR" \
-    --manifest "$dir/AndroidManifest.xml" "${resargs[@]}" --java "$objs/gen"
-  find "$dir/src" -name '*.java' > "$objs/sources.txt"
-  javac -source 8 -target 8 -classpath "$ANDROID_JAR" \
-    -d "$objs/classes" -encoding UTF-8 @"$objs/sources.txt" 2>/dev/null
-  find "$objs/classes" -name '*.class' > "$objs/classes.txt"
-  d8 --release --output "$objs/dexout" @"$objs/classes.txt"
+    --manifest "$dir/AndroidManifest.xml" "${resargs[@]}" "${assetargs[@]}" --java "$objs/gen"
+  if [ -d "$dir/src" ]; then
+    find "$dir/src" -name '*.java' > "$objs/sources.txt"
+    if [ -s "$objs/sources.txt" ]; then
+      javac -source 8 -target 8 -classpath "$ANDROID_JAR" \
+        -d "$objs/classes" -encoding UTF-8 @"$objs/sources.txt" 2>/dev/null
+      find "$objs/classes" -name '*.class' > "$objs/classes.txt"
+      d8 --release --output "$objs/dexout" @"$objs/classes.txt"
+    else
+      echo "WARN: $pkg: src пуст, пропускаю dex"
+    fi
+  else
+    echo "WARN: $pkg: нет src (ресурсный модуль)"
+  fi
   cp "$objs/base.apk" "$OUT/${apk##*/}"
-  ( cd "$objs/dexout" && zip -qj "$OUT/${apk##*/}" classes.dex )
+  if [ -f "$objs/dexout/classes.dex" ]; then
+    ( cd "$objs/dexout" && zip -qj "$OUT/${apk##*/}" classes.dex )
+  else
+    echo "WARN: $pkg: без classes.dex"
+  fi
   apksigner sign --ks "$OUT/.debug.keystore" --ks-pass pass:kvant-debug "$OUT/${apk##*/}"
   apksigner verify "$OUT/${apk##*/}" && echo "OK: $OUT/${apk##*/}"
 }

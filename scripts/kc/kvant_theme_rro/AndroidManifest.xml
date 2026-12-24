@@ -11,11 +11,11 @@
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="34" />
 
 
-    <application android:allowBackup="false">
-        <overlay
-            android:targetPackage="android"
-            android:targetName="Android System"
-            android:isStatic="false"
-            android:priority="1" />
-    </application>
+    <application android:allowBackup="false" android:hasCode="false" />
+
+    <overlay
+        android:targetPackage="android"
+        android:targetName="Android System"
+        android:isStatic="false"
+        android:priority="1" />
 </manifest>
