@@ -169,4 +169,21 @@ def visual_shell_apks(mnt: Path, dry: bool):
     if ok:
         print(f"OK: W-342b visual shell APK вшиты ({ok}/3)")
     else:
-        print("WARN: ни один APK vi
+        print("WARN: ни один APK visual shell не вшит — оболочка не активна")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mnt", nargs="?", default="mnt")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+    mnt = Path(a.mnt)
+    if not (mnt / "system" / "etc" / "init").is_dir():
+        die("нет system/etc/init — неожиданный layout образа")
+    bootanim_v2(mnt, a.dry_run)
+    visual_shell_apks(mnt, a.dry_run)
+    print("W-342: визуальная оболочка — этап завершён (fail-soft)")
+
+
+if __name__ == "__main__":
+    main()
