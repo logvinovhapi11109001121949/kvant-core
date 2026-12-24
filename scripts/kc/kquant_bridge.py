@@ -3,7 +3,7 @@
 
 127.0.0.1:11438 — строго localhost (bind на loopback). Каждый запрос проверяет
 заголовок X-KVANT-Token. Токен создаётся на телефоне при первом старте моста и
-хранится в $KVANT_BASE_DIR/secrets/kvant_bridge.token (chmod 600). В коде/образе
+хранится в $KVANT_BASE_DIR/config/bridge.token (chmod 600). В коде/образе
 секретов нет (правило 0.4; плейсхолдер CHANGE_ON_PHONE_W335 не используется).
 
 Действия выполняются ТОЛЬКО через kquant_actions.sh (единый whitelist-гейт W-337).
@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 PORT = int(os.environ.get("KVANT_BRIDGE_PORT", "11438"))
 BASE_DIR = os.environ.get("KVANT_BASE_DIR", "/data/kvant")
 TOKEN_FILE = os.environ.get(
-    "KVANT_BRIDGE_TOKEN_FILE", os.path.join(BASE_DIR, "secrets", "kvant_bridge.token"))
+    "KVANT_BRIDGE_TOKEN_FILE", os.path.join(BASE_DIR, "config", "bridge.token"))
 ACTIONS = os.environ.get(
     "KVANT_ACTIONS_SH", "/data/adb/modules/kvant_boot_layer/kquant_actions.sh")
 
