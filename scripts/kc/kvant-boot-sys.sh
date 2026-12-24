@@ -37,7 +37,11 @@ STAGE_WAIT=${KVANT_BOOT_STAGE_WAIT:-90}
 DATA_WAIT=${KVANT_BOOT_DATA_WAIT:-180}
 # r12: GPU-гейт и лок:
 FULL_OS_FLAG="${FULL_OS_FLAG:-/system/kvant/FULL_OS.flag}"
-BOOT_WAIT_MAX=${KVANT_BOOT_WAIT_MAX:-60}      # таймаут ожидания sys.boot_completed (FULL_OS)
+# r19-аудит: 600 (было 60) — первый DSU-бут со свежим userdata тратит 2-5+ мин
+# на setup+dexopt до sys.boot_completed=1; 60с гарантированно роняли слой.
+# Перекрывается переменной окружения KVANT_BOOT_WAIT_MAX (осознанное решение —
+# по умолчанию fail-closed окно теперь 10 мин).
+BOOT_WAIT_MAX=${KVANT_BOOT_WAIT_MAX:-600}
 LOCK_AGE_MAX=${KVANT_BOOT_LOCK_AGE_MAX:-600}
 
 log(){

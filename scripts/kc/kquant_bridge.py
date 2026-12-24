@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """K-D-bridge (W-339 draft): локальный мост управления Android для KVANT OS.
 
-127.0.0.1:11438 — строго localhost (bind на loopback). Каждый запрос проверяет
+127.0.0.1:11440 — строго localhost (bind на loopback). Каждый запрос проверяет
 заголовок X-KVANT-Token. Токен создаётся на телефоне при первом старте моста и
 хранится в $KVANT_BASE_DIR/config/bridge.token (chmod 600). В коде/образе
 секретов нет (правило 0.4; плейсхолдер CHANGE_ON_PHONE_W335 не используется).
 
 Действия выполняются ТОЛЬКО через kquant_actions.sh (единый whitelist-гейт W-337).
 API:
-  GET  /health -> {"ok": true, "bridge": 11438}
+  GET  /health -> {"ok": true, "bridge": 11440}
   POST /act    {"action": "ui.tap", "args": [540, 1200]}
        header: X-KVANT-Token: <token>
 Запуск (root): nohup /data/data/com.termux/files/usr/bin/python3 kquant_bridge.py
@@ -20,7 +20,8 @@ import subprocess
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-PORT = int(os.environ.get("KVANT_BRIDGE_PORT", "11438"))
+# r19-аудит: дефолт 11440 (было 11438) — согласовано с kvant.prop (kvant.bridge.port).
+PORT = int(os.environ.get("KVANT_BRIDGE_PORT", "11440"))
 BASE_DIR = os.environ.get("KVANT_BASE_DIR", "/data/kvant")
 TOKEN_FILE = os.environ.get(
     "KVANT_BRIDGE_TOKEN_FILE", os.path.join(BASE_DIR, "config", "bridge.token"))

@@ -2,7 +2,10 @@
 <!-- W-342 KvantOverlay: floating status/stop overlay over any app
      (SYSTEM_ALERT_WINDOW granted on-device: kquant-keeper выдаёт через
      `cmd appops set ... allow` после boot_completed; ручной вариант —
-     README_VISUAL_SHELL.md. No hardcoded keys, loopback-only backend). -->
+     README_VISUAL_SHELL.md. No hardcoded keys, loopback-only backend).
+     r19-аудит: PROPERTY_SPECIAL_USE_FGS_SUBTYPE перенесён ВНУТРЬ <service>
+     (канонический порядок AOSP); к intent-filter добавлена category DEFAULT,
+     чтобы неявный am start находил активити. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.kvant.overlay"
     android:versionCode="1"
@@ -19,20 +22,23 @@
         android:label="KvantOverlay"
         android:allowBackup="false"
         android:usesCleartextTraffic="true">
-        <!-- API 34+: specialUse требует PROPERTY_SPECIAL_USE_FGS_SUBTYPE,
-             иначе startForeground() бросит исключение. -->
-        <property
-            android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-            android:value="kvant bridge status overlay (loopback-only status panel)" />
         <service
             android:name=".KvantOverlayService"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse">
+            <!-- API 34+: specialUse требует PROPERTY_SPECIAL_USE_FGS_SUBTYPE
+                 внутри <service> (канонический порядок AOSP), иначе
+                 startForeground() бросит исключение. -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="kvant bridge status overlay (loopback-only status panel)" />
+        </service>
         <activity
             android:name=".OverlayControlActivity"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.kvant.overlay.START" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
     </application>
