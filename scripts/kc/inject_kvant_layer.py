@@ -11,6 +11,7 @@ import base64
 import glob
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -83,7 +84,8 @@ if os.path.isfile(ba_src):
 else:
     print("WARN: scripts/kc/bootanim_v2 отсутствует — анимация не вшита")
 
-# --- W-342: APK в репо хранятся как base64 (текстовый транспорт) — декодируем
+# --- W-342: APK в репо хранятся как base64-куски (текстовый транспорт)
+# (*.apk.b64.0, *.apk.b64.1, ...) — склеиваем и декодируем с проверкой sha256.
 def decode_apk_dist(dist):
     sums = {}
     sums_path = os.path.join(dist, "SHA256SUMS")
@@ -92,24 +94,29 @@ def decode_apk_dist(dist):
             parts = line.split()
             if len(parts) == 2:
                 sums[parts[1]] = parts[0]
-    for b64f in sorted(glob.glob(os.path.join(dist, "*.apk.b64"))):
-        apk = b64f[:-4]
+    chunks = {}
+    for f in glob.glob(os.path.join(dist, "*.apk.b64*")):
+        m = re.match(r"(.+\.apk)\.b64(?:\.(\d+))?$", os.path.basename(f))
+        if m:
+            chunks.setdefault(m.group(1), []).append((int(m.group(2) or 0), f))
+    for apk_name, pieces in sorted(chunks.items()):
+        apk = os.path.join(dist, apk_name)
         if os.path.isfile(apk):
             continue
         try:
-            with open(b64f, "rb") as f:
-                data = base64.b64decode(f.read())
+            b64 = "".join(open(f, encoding="ascii").read() for _, f in sorted(pieces))
+            data = base64.b64decode(b64)
         except Exception as e:  # noqa: BLE001
-            print(f"WARN: {os.path.basename(b64f)} не декодирован ({e}) — не вшиваю")
+            print(f"WARN: {apk_name} не декодирован ({e}) — не вшиваю")
             continue
-        exp = sums.get(os.path.basename(apk))
+        exp = sums.get(apk_name)
         if exp and hashlib.sha256(data).hexdigest() != exp:
-            print(f"WARN: sha256 {os.path.basename(apk)} не совпал — не вшиваю")
+            print(f"WARN: sha256 {apk_name} не совпал — не вшиваю")
             continue
-        with open(apk, "wb") as f:
-            f.write(data)
+        with open(apk, "wb") as fh:
+            fh.write(data)
         os.chmod(apk, 0o644)
-        print(f"decoded {os.path.basename(apk)} ({len(data)} Б)")
+        print(f"decoded {apk_name} ({len(data)} Б)")
 
 
 DIST = os.path.join(SRC, "visual_shell_dist")
