@@ -7,6 +7,9 @@ Fail-closed: ошибки критической интеграции — exit 1
 артефакты (bootanimation v2, APK) при отсутствии — WARN и продолжение.
 Секретов не содержит (правило 0.4).
 """
+import base64
+import glob
+import hashlib
 import os
 import shutil
 import subprocess
@@ -80,8 +83,37 @@ if os.path.isfile(ba_src):
 else:
     print("WARN: scripts/kc/bootanim_v2 отсутствует — анимация не вшита")
 
-# --- W-342 (r14): вшивание APK визуальной оболочки, если собраны -----------
+# --- W-342: APK в репо хранятся как base64 (текстовый транспорт) — декодируем
+def decode_apk_dist(dist):
+    sums = {}
+    sums_path = os.path.join(dist, "SHA256SUMS")
+    if os.path.isfile(sums_path):
+        for line in open(sums_path, encoding="utf-8"):
+            parts = line.split()
+            if len(parts) == 2:
+                sums[parts[1]] = parts[0]
+    for b64f in sorted(glob.glob(os.path.join(dist, "*.apk.b64"))):
+        apk = b64f[:-4]
+        if os.path.isfile(apk):
+            continue
+        try:
+            with open(b64f, "rb") as f:
+                data = base64.b64decode(f.read())
+        except Exception as e:  # noqa: BLE001
+            print(f"WARN: {os.path.basename(b64f)} не декодирован ({e}) — не вшиваю")
+            continue
+        exp = sums.get(os.path.basename(apk))
+        if exp and hashlib.sha256(data).hexdigest() != exp:
+            print(f"WARN: sha256 {os.path.basename(apk)} не совпал — не вшиваю")
+            continue
+        with open(apk, "wb") as f:
+            f.write(data)
+        os.chmod(apk, 0o644)
+        print(f"decoded {os.path.basename(apk)} ({len(data)} Б)")
+
+
 DIST = os.path.join(SRC, "visual_shell_dist")
+decode_apk_dist(DIST)
 for apk, dst_rel in (
     ("KvantLauncher.apk", "system/app/KvantLauncher/KvantLauncher.apk"),
     ("KvantOverlay.apk", "system/app/KvantOverlay/KvantOverlay.apk"),
