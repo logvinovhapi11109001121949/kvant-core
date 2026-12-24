@@ -189,4 +189,53 @@ SEP_CIL_BLOCK = """
 (allow kvant_t dmabuf_heap_device (chr_file (ioctl read write getattr lock map open watch watch_reads)))
 (allow kvant_t dmabuf_heap_device (dir (ioctl read getattr lock open watch watch_reads search)))
 (allow kvant_t dmabuf_system_heap_device (chr_file (ioctl read write getattr lock map open watch watch_reads)))
-(allow kvant_t dmab
+(allow kvant_t dmabuf_system_secure_heap_device (chr_file (ioctl read write getattr lock map open watch watch_reads)))
+(allow kvant_t graphics_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow kvant_t video_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow kvant_t video_device (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow kvant_t audio_device (chr_file (ioctl read write getattr lock append map open watch watch_reads)))
+(allow kvant_t audio_device (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow kvant_t vendor_file (dir (ioctl read getattr lock open watch watch_reads search)))
+(allow kvant_t vendor_file (file (ioctl read getattr lock map open watch watch_reads)))
+"""
+
+
+def _sysroot_for(mount: Path) -> Path:
+    return mount / "system" if (mount / "system").is_dir() else mount
+
+
+def apply_sepolicy(mount: Path, dry_run: bool):
+    """r10: домен kvant_t для сервисов слоя. Без него init не поднимает сервис:
+    typetransition init->system_file нет ни в AOSP, ни в GSI-политике.
+    plat_sepolicy_and_mapping.sha256 не трогаем: его расхождение с vendor-копией
+    заставляет init пересобрать политику из .cil — наш тип встанет."""
+    cil = _sysroot_for(mount) / "etc" / "selinux" / "plat_sepolicy.cil"
+    if not cil.is_file():
+        print(f"FAIL: нет {cil} — sepolicy слоя не добавить, сервисы не поднимутся")
+        sys.exit(1)
+    if dry_run:
+        print("SEPOLICY: kvant_t — dry-run")
+        return
+    text = cil.read_text(encoding="utf-8", errors="replace")
+    if "KVANT OS layer (r12)" in text:
+        print("SEPOLICY: kvant_t r12 уже есть")
+        return
+    if "(type kvant_t)" in text:
+        # legacy r10-блок (сервисы слоя без права на ускорители) — заменяем на r12
+        legacy = re.search(r"; --- KVANT OS layer \(r10\).*\Z", text, re.S)
+        if legacy:
+            text = text[: legacy.start()] + SEP_CIL_BLOCK
+            print("SEPOLICY: блок kvant_t обновлён r10 -> r12")
+        else:
+            print("SEPOLICY: kvant_t есть, legacy-блок не найден — пропускаю (fail-closed)")
+            return
+    else:
+        text += SEP_CIL_BLOCK
+    tmp = cil.with_name(cil.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    try:
+        os.chown
