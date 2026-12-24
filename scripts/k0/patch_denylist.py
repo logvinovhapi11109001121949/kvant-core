@@ -305,3 +305,59 @@ def _find_sysroot(mount: Path):
     for root in roots:
         if (root / "build.prop").is_file() and (root / "etc" / "init").is_dir():
             return root
+    # старые раскладки: build.prop в etc/
+    for root in roots:
+        if (root / "etc" / "build.prop").is_file() and (root / "etc" / "init").is_dir():
+            return root
+    out = subprocess.run(
+        ["find", str(mount), "-maxdepth", "5", "-name", "build.prop",
+         "-not", "-path", "*/kvant/*"],
+        capture_output=True, text=True,
+    )
+    hits = [p for p in out.stdout.split() if p]
+    for h in sorted(hits, key=lambda p: -len(p)):
+        d = Path(h).parent
+        if (d / "etc" / "init").is_dir():
+            return d
+    print("FAIL: не нашёл build.prop рядом с etc/init — неожиданная раскладка образа")
+    for h in hits:
+        print("  кандидат:", h)
+    if not hits:
+        print("  find ничего не вернул:", out.stdout.strip() or "(пусто)")
+    sys.exit(1)
+
+
+def _run_number_from_parent_env():
+    """sudo не передаёт env дочернему процессу (инцидент r9: в образе остался
+    дефолтный 'r7'), но собственный environ sudo — нашего родителя — сохраняет.
+    Читаем GITHUB_RUN_NUMBER из /proc/<ppid>/environ (в CI читает root)."""
+    try:
+        raw = open(f"/proc/{os.getppid()}/environ", "rb").read()
+    except OSError:
+        return None
+    for kv in raw.split(b"\0"):
+        if kv.startswith(b"GITHUB_RUN_NUMBER="):
+            try:
+                return kv.split(b"=", 1)[1].decode("utf-8")
+            except (UnicodeDecodeError, ValueError):
+                return None
+    return None
+
+
+def resolve_build_tag() -> str:
+    """r10: номер сборки — GITHUB_RUN_NUMBER. Приоритет: собственный env →
+    environ родителя (sudo) → git ls-remote по тегам релиза (+1 от максимума) →
+    публичный API релизов (+1) → 'r-dev'. Указывает на тот же номер, что и тег
+    релиза, который workflow создаёт из GITHUB_RUN_NUMBER."""
+    env = os.environ.get("GITHUB_RUN_NUMBER") or _run_number_from_parent_env()
+    if env and re.fullmatch(r"\d+", env):
+        return f"r{env}"
+    try:
+        repo_root = KC_DIR.parent.parent
+        out = subprocess.run(
+            ["git", "ls-remote", "--tags", "origin", "refs/tags/w335-spike-r*"],
+            cwd=str(repo_root), capture_output=True, text=True, timeout=30,
+        )
+        nums = []
+        for line in out.stdout.splitlines():
+  
