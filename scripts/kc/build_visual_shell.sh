@@ -38,8 +38,8 @@ build_apk() { # $1 module dir  $2 package  $3 out apk
     -d "$objs/classes" -encoding UTF-8 @"$objs/sources.txt" 2>/dev/null
   find "$objs/classes" -name '*.class' > "$objs/classes.txt"
   d8 --release --output "$objs/dexout" @"$objs/classes.txt"
-  ( cd "$objs/dexout" && zip -q "$OUT/${apk##*/}" classes.dex )
-  ( cd "$objs" && zip -q "$OUT/${apk##*/}" -j base.apk )  # merge resources+manifest
+  cp "$objs/base.apk" "$OUT/${apk##*/}"
+  ( cd "$objs/dexout" && zip -qj "$OUT/${apk##*/}" classes.dex )
   apksigner sign --ks "$OUT/.debug.keystore" --ks-pass pass:kvant-debug "$OUT/${apk##*/}"
   apksigner verify "$OUT/${apk##*/}" && echo "OK: $OUT/${apk##*/}"
 }
