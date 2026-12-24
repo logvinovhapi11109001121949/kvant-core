@@ -5,7 +5,7 @@
 Fail-closed: нет build.prop / init-каталога, брендинг не записался,
 bootanimation не вшился — ошибка выхода 1. Секретов не содержит (правило 0.4).
 
-Использование: sudo python3 debloat_brand.py <mnt> [--build-tag r7] [--dry-run]
+Использование: sudo python3 debloat_brand.py <mnt> [--build-tag r10] [--dry-run]
 """
 
 import argparse
@@ -20,6 +20,15 @@ BRANDING = {
     "ro.product.name": "kvant_os",
     "ro.product.model": "KVANT OS",
     "ro.build.display.id": "KVANT OS",
+    # r10: identity через system-квалифицированные props. init резолвит
+    # ro.product.* по ro.product.property_source_order (дефолт
+    # product,odm,vendor,system_ext,system) — HyperOS-vendor перебивал KVANT
+    # при DSU. Источник "system" читает именно ro.product.system.*.
+    "ro.product.system.brand": "KVANT",
+    "ro.product.system.manufacturer": "Kvant Labs",
+    "ro.product.system.name": "kvant_os",
+    "ro.product.system.model": "KVANT OS",
+    "ro.product.property_source_order": "system",
 }
 REMOVE_APPS = ["Jelly", "Eleven", "Recorder", "TV", "Stk", "Stk2"]
 
@@ -119,6 +128,7 @@ def install_bootanim(mnt: Path, src_path: str):
     media = sysroot / "media"
     media.mkdir(parents=True, exist_ok=True)
     dst = media / "bootanimation.zip"
+    ours_anim = dst
     shutil.copyfile(src_path, dst)
     os.chmod(dst, 0o644)
     try:
@@ -128,6 +138,17 @@ def install_bootanim(mnt: Path, src_path: str):
     if not dst.is_file() or dst.stat().st_size == 0:
         die(f"bootanimation не вшился: {dst}")
     print(f"OK: bootanimation установлен: {dst} ({dst.stat().st_size} байт)")
+    # r10: BootAnimation ищет файл по порядку PRODUCT_BOOTANIMATION_FILE
+    # (/product/media) РАНЬШЕ system/media — заводская GSI-анимация перебивала
+    # нашу. Заменяем симлинком на нашу.
+    prod_media = sysroot / "product" / "media" / "bootanimation.zip"
+    if ours_anim.is_file() and prod_media.exists() and not prod_media.is_symlink():
+        prod_media.unlink()
+        os.symlink("/system/media/bootanimation.zip", str(prod_media))
+        os.chown(prod_media, 0, 0)
+        print("OK: /product/media/bootanimation.zip -> симлинк на нашу анимацию")
+    elif prod_media.is_symlink():
+        print("OK: /product/media/bootanimation.zip уже симлинк")
 
 
 def main():

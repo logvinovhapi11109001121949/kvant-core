@@ -154,6 +154,82 @@ def try_download_bootanim(out: Path):
     return out
 
 
+SEP_CIL_BLOCK = """
+; --- KVANT OS layer (r10): домен сервисов слоя (W-335) ---
+; permissive: нарушения логируются, но не блокируются (W-337)
+(type kvant_t)
+(typeattributeset domain (kvant_t))
+(permissive kvant_t)
+"""
+
+
+def _sysroot_for(mount: Path) -> Path:
+    return mount / "system" if (mount / "system").is_dir() else mount
+
+
+def apply_sepolicy(mount: Path, dry_run: bool):
+    """r10: домен kvant_t для сервисов слоя. Без него init не поднимает сервис:
+    typetransition init->system_file нет ни в AOSP, ни в GSI-политике.
+    plat_sepolicy_and_mapping.sha256 не трогаем: его расхождение с vendor-копией
+    заставляет init пересобрать политику из .cil — наш тип встанет."""
+    cil = _sysroot_for(mount) / "etc" / "selinux" / "plat_sepolicy.cil"
+    if not cil.is_file():
+        print(f"FAIL: нет {cil} — sepolicy слоя не добавить, сервисы не поднимутся")
+        sys.exit(1)
+    if dry_run:
+        print("SEPOLICY: kvant_t — dry-run")
+        return
+    text = cil.read_text(encoding="utf-8", errors="replace")
+    if "(type kvant_t)" in text:
+        print("SEPOLICY: kvant_t уже есть")
+        return
+    text += SEP_CIL_BLOCK
+    tmp = cil.with_name(cil.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    try:
+        os.chown(tmp, 0, 0)
+    except PermissionError:
+        print("WARN: chown не удался (нет root) — владелец не сменён")
+    os.replace(tmp, cil)
+    if "(type kvant_t)" not in cil.read_text(encoding="utf-8", errors="replace"):
+        print("FAIL: kvant_t не записался в plat_sepolicy.cil")
+        sys.exit(1)
+    print("OK: plat_sepolicy.cil дополнен доменом kvant_t (permissive)")
+
+
+def fix_metadata_rc(mount: Path, dry_run: bool):
+    """r10: 00-fix-metadata.rc ссылается на несуществующий в политике
+    phhsu_daemon — exec умирает. Переводим на наш permissive-домен kvant_t."""
+    p = _sysroot_for(mount) / "etc" / "init" / "00-fix-metadata.rc"
+    if not p.is_file():
+        print("METADATA-RC: 00-fix-metadata.rc не в образе — пропускаю")
+        return
+    if dry_run:
+        print("METADATA-RC: 00-fix-metadata.rc — dry-run")
+        return
+    text = p.read_text(encoding="utf-8", errors="replace")
+    if "phhsu_daemon" not in text:
+        print("METADATA-RC: phhsu_daemon уже отсутствует — пропускаю")
+        return
+    text = text.replace("u:r:phhsu_daemon:s0", "u:r:kvant_t:s0")
+    tmp = p.with_suffix(".rc.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    try:
+        os.chown(tmp, 0, 0)
+    except PermissionError:
+        print("WARN: chown не удался (нет root) — владелец не сменён")
+    os.replace(tmp, p)
+    print("OK: 00-fix-metadata.rc: exec-контекст phhsu_daemon -> kvant_t")
+
+
 def apply_bootanimation(mount: Path, dry_run: bool):
     if dry_run:
         print("K-D: bootanimation — dry-run")
@@ -204,6 +280,33 @@ def _find_sysroot(mount: Path):
     sys.exit(1)
 
 
+def resolve_build_tag() -> str:
+    """r10: номер сборки. sudo срезает GITHUB_RUN_NUMBER (инцидент r9: в образе
+    остался 'r7' из дефолта), поэтому в CI берём последний тег релиза из публичного
+    API репо и прибавляем 1. Вне CI (env виден) — берём GITHUB_RUN_NUMBER."""
+    env = os.environ.get("GITHUB_RUN_NUMBER")
+    if env:
+        return f"r{env}"
+    try:
+        import json as _json
+        import urllib.request
+        req = urllib.request.Request(
+            "https://api.github.com/repos/logvinovhapi11109001121949/kvant-core/releases?per_page=1",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "kvant-core"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as r:
+            rel = _json.load(r)
+        tag = rel[0]["tag_name"]
+        m = re.fullmatch(r"w335-spike-r(\d+)", tag)
+        if m:
+            nxt = f"r{int(m.group(1)) + 1}"
+            print(f"BUILD-TAG: последний релиз {tag} — используем {nxt}")
+            return nxt
+    except Exception as e:
+        print(f"WARN: не удалось определить номер сборки из релизов ({e}) — тег 'r-dev'")
+    return "r-dev"
+
+
 def apply_full_os_branding(mount: Path, dry_run: bool, build_tag: str):
     """K-D: брендинг KVANT OS + debloat + bootanimation (только FULL_OS)."""
     if dry_run:
@@ -212,7 +315,7 @@ def apply_full_os_branding(mount: Path, dry_run: bool, build_tag: str):
     sysroot = _find_sysroot(mount)
     print(f"K-D: корень system: {sysroot}")
     if not (sysroot / "etc" / "init").is_dir():
-        print(f"FAIL: нет {sysroot / 'etc' / 'init'} — неожиданный layout образа")
+        print(f"FAIL: нет {sysroot / 'etc' / 'init'} — неожиданная layout образа")
         sys.exit(1)
     build_prop = sysroot / "build.prop"
     if not build_prop.is_file():
@@ -268,10 +371,13 @@ def main():
     # K-C: слой из scripts/kc (если есть) — тем же sudo-контекстом, той же mount-сессией
     inject_kvant_layer(Path(args.mount), args.dry_run)
 
+    # r10: домен kvant_t в политике + контекст 00-fix-metadata.rc
+    apply_sepolicy(Path(args.mount), args.dry_run)
+    fix_metadata_rc(Path(args.mount), args.dry_run)
+
     # K-D: FULL_OS — брендинг KVANT OS + debloat + bootanimation
     if FULL_OS:
-        build_tag = f"r{os.environ.get('GITHUB_RUN_NUMBER', '7')}"
-        apply_full_os_branding(Path(args.mount), args.dry_run, build_tag)
+        apply_full_os_branding(Path(args.mount), args.dry_run, resolve_build_tag())
 
 
 if __name__ == "__main__":
