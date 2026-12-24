@@ -1,4 +1,12 @@
 # K-C (W-335): загрузчик несущего слоя KVANT OS, ВШИТЫЙ в образ (не KSU-overlay).
+# v4.3 (r20): этап 4.5 — автоподдеплой ВШИТОГО payload: если штатного run-скрипта
+# дейли-деплоя нет ($LLAMA_RUN живёт в /data/kvant, недоступном в DSU), слой сам
+# разворачивает payload из /system/kvant/payload: rootfs из rootfs.tar.gz
+# (маркер .deployed), код мозга из payload/brain, модель — вшитая (bind-mount в
+# chroot) или загружаемая при первом буте (MODEL_URL/MODEL_SHA256 из BOOTSTRAP,
+# проверка sha256). llama запускается внутри chroot — glibc-сборка llama-b13614
+# из rootfs (bionic-ICD вендора в chroot недоступны, GPU-путь остаётся за
+# Android-сайдом дейли). Секретов не содержит (правило 0.4).
 # v4.2 (r12.1): объединение параллельной r12-реализации (0d76980a) и v4 (7d13d316):
 # (1) идемпотентные системные монтирования в chroot (proc/sysfs/dev, dev/pts,
 # dev/shm с mode=1777, bind /vendor) — без них python3.12 и его библиотеки (ssl,
@@ -140,61 +148,133 @@ port_pid(){
     return 1
 }
 
-# --- helper: идемпотентные системные монтирования в chroot (r12) ---
-# Все операции повторяемые (mountpoint -q с fallback на /proc/mounts), ошибки
-# логируются, но не роняют загрузку (brain лучше запустить частично, чем не запустить вовсе).
-is_mounted(){
-    if command -v mountpoint >/dev/null 2>&1; then
-        mountpoint -q "$1"
-    else
-        grep -qs " $1 " /proc/mounts
+# --- этап 4.5 (v4.3): автоподдеплой вшитого payload (DSU без Termux-деплоя) ---
+# r20: payload вшит в сам образ — /system/kvant/payload/{BOOTSTRAP,rootfs.tar.gz,brain/,models/}.
+# Если штатного run-скрипта дейли-деплоя нет ($LLAMA_RUN — путь в /data/kvant),
+# слой сам разворачивает payload:
+#   - rootfs из tar.gz в $ROOTFS (маркер .deployed — идемпотентно);
+#   - код мозга из payload/brain -> $KVANT_BASE_DIR (сверка с вшитым на каждом буте);
+#   - модель: вшитая -> bind-mount в chroot; иначе BOOTSTRAP MODEL_URL/MODEL_SHA256
+#     -> одноразовая загрузка в /data/kvant/models (Wi-Fi DSU, проверка sha256);
+#   - llama — внутри chroot (glibc-сборка llama-b13614, CPU; bionic-ICD вендора в
+#     chroot недоступны — GPU-путь остаётся за Android-сайдом дейли);
+#   - run-скрипт генерируется — штатный этап 6 запускает его как обычный.
+# Повторный запуск безопасен (маркеры), ошибки не роняют бут — слой ждёт.
+PAYLOAD_DIR="${PAYLOAD_DIR:-/system/kvant/payload}"
+if [ ! -f "$LLAMA_RUN" ] && [ -f "$PAYLOAD_DIR/BOOTSTRAP" ]; then
+    log "v4.3: payload вшит — автоподдеплой"
+    # --- rootfs ---
+    if [ ! -f "$ROOTFS/.deployed" ]; then
+        mkdir -p "$ROOTFS" 2>/dev/null || true
+        if tar -xzf "$PAYLOAD_DIR/rootfs.tar.gz" -C "$ROOTFS" 2>>"$LOG"; then
+            echo "$(date '+%F %T')" > "$ROOTFS/.deployed"
+            log "v4.3: rootfs развёрнут ($(du -sh "$ROOTFS" 2>/dev/null | awk '{print $1}'))"
+        else
+            log "!! v4.3: распаковка rootfs не удалась — слой ждёт"
+            rm -f "$LOCK"
+            exit 0
+        fi
     fi
-}
-mount_rootfs(){
-    mkdir -p "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/dev/pts" \
-        "$ROOTFS/dev/shm" "$ROOTFS/vendor" 2>/dev/null || true
-    is_mounted "$ROOTFS/proc" || \
-        { mount -t proc proc "$ROOTFS/proc" 2>/dev/null \
-            && log "mount: proc -> chroot" \
-            || log "!! mount proc не удался (python: subprocess/multiprocessing)"; }
-    is_mounted "$ROOTFS/sys" || \
-        { mount -t sysfs sysfs "$ROOTFS/sys" 2>/dev/null \
-            && log "mount: sysfs -> chroot" \
-            || log "!! mount sysfs не удался"; }
-    is_mounted "$ROOTFS/dev" || \
-        { mount --bind /dev "$ROOTFS/dev" 2>/dev/null \
-            && log "mount: bind /dev -> chroot (urandom/null/zero)" \
-            || log "!! bind /dev не удался (python: ssl требует /dev/urandom)"; }
-    is_mounted "$ROOTFS/dev/pts" || \
-        { mount --bind /dev/pts "$ROOTFS/dev/pts" 2>/dev/null \
-            && log "mount: bind /dev/pts -> chroot" \
-            || log "!! bind /dev/pts не удался (python: терминальные pty)"; }
-    is_mounted "$ROOTFS/dev/shm" || \
-        { mount -t tmpfs -o mode=1777 tmpfs "$ROOTFS/dev/shm" 2>/dev/null \
-            && log "mount: tmpfs /dev/shm -> chroot" \
-            || log "!! mount /dev/shm не удался (python: multiprocessing)"; }
-    is_mounted "$ROOTFS/vendor" || \
-        { mount --bind /vendor "$ROOTFS/vendor" 2>/dev/null \
-            && log "mount: bind /vendor -> chroot (для LD_LIBRARY_PATH ускорителей)" \
-            || log "!! bind /vendor не удался (вендорные либы GPU недоступны в chroot)"; }
-}
-
-# --- helper: порт LISTEN без внешних тулов (toybox-nc может отсутствовать) ---
-# Порты в /proc/net/tcp: hex big-endian; state 0A = LISTEN.
-port_listen(){
-    H=$(printf '%04X' "$1")
-    grep -qs -E "^[[:space:]]*[0-9]+:[[:space:]]+[0-9A-F]{8}:$H[[:space:]]" /proc/net/tcp && return 0
-    grep -qs -E "^[[:space:]]*[0-9]+:[[:space:]]+[0-9A-F]{32}:$H[[:space:]]" /proc/net/tcp6 && return 0
-    return 1
-}
-wait_port(){
-    PORT=$1; DEADLINE=$(( $(now_uptime) + STAGE_WAIT ))
-    while [ "$(now_uptime)" -lt "$DEADLINE" ]; do
-        port_listen "$PORT" && return 0
-        sleep 2
+    # --- код мозга (каждый бут сверяется с вшитым — исключает дрейф) ---
+    if [ -d "$PAYLOAD_DIR/brain" ]; then
+        mkdir -p "$KVANT_BASE_DIR" 2>/dev/null || true
+        if cp -a "$PAYLOAD_DIR/brain/." "$KVANT_BASE_DIR/" 2>>"$LOG"; then
+            log "v4.3: код мозга развёрнут в $KVANT_BASE_DIR"
+        else
+            log "!! v4.3: не скопировать код мозга из payload"
+        fi
+    fi
+    # --- модель: вшитая или загружаемая при первом буте ---
+    MODEL_FILE=""
+    for M in "$PAYLOAD_DIR"/models/*.gguf; do
+        [ -f "$M" ] || continue
+        MODEL_FILE="$M"
+        break
     done
-    return 1
-}
+    if [ -z "$MODEL_FILE" ]; then
+        MODEL_NAME=""
+        MODEL_URL=""
+        MODEL_SHA256=""
+        while IFS= read -r L; do
+            case "$L" in
+                "#"*|"") continue ;;
+            esac
+            case "$L" in
+                *=*)
+                    case "${L%%=*}" in
+                        MODEL_NAME) MODEL_NAME="${L#*=}" ;;
+                        MODEL_URL) MODEL_URL="${L#*=}" ;;
+                        MODEL_SHA256) MODEL_SHA256="${L#*=}" ;;
+                    esac
+                    ;;
+            esac
+        done < "$PAYLOAD_DIR/BOOTSTRAP"
+        if [ -n "$MODEL_URL" ]; then
+            mkdir -p "$KVANT_BASE_DIR/models" 2>/dev/null || true
+            MF="$KVANT_BASE_DIR/models/${MODEL_NAME:-kvant-model.gguf}"
+            if [ ! -f "$MF" ]; then
+                log "v4.3: модели нет — загрузка при первом буте ($MODEL_URL)"
+                if curl -sL --fail --retry 2 -o "$MF.part" "$MODEL_URL" 2>>"$LOG"; then
+                    ACTUAL=$(sha256sum "$MF.part" 2>/dev/null | awk '{print $1}')
+                    if [ -n "$MODEL_SHA256" ] && [ "$ACTUAL" != "$MODEL_SHA256" ]; then
+                        log "!! v4.3: sha256 модели не совпал ($ACTUAL) — слой ждёт"
+                        rm -f "$MF.part"
+                        rm -f "$LOCK"
+                        exit 0
+                    fi
+                    mv -f "$MF.part" "$MF"
+                    log "v4.3: модель загружена ($(du -h "$MF" 2>/dev/null | awk '{print $1}'))"
+                else
+                    log "!! v4.3: загрузка модели не удалась — слой ждёт"
+                    rm -f "$MF.part"
+                    rm -f "$LOCK"
+                    exit 0
+                fi
+            fi
+            MODEL_FILE="$MF"
+        fi
+    fi
+    if [ -n "$MODEL_FILE" ]; then
+        LLAMA_BIN="$(ls "$ROOTFS"/opt/llama/llama-*/bin/llama-server 2>/dev/null | head -n1)"
+        if [ -n "$LLAMA_BIN" ]; then
+            mkdir -p "$KVANT_BASE_DIR/deployment/termux/llama-server" 2>/dev/null || true
+            RPATH="${LLAMA_BIN#"$ROOTFS"}"
+            case "$MODEL_FILE" in
+                "$PAYLOAD_DIR"/*)
+                    # вшитая модель: bind-mount внутрь chroot (mmap на месте)
+                    mkdir -p "$ROOTFS/opt/llama/models" 2>/dev/null || true
+                    MBASE="$(basename "$MODEL_FILE")"
+                    if ! grep -qs " $ROOTFS/opt/llama/models/$MBASE " /proc/mounts; then
+                        mount --bind "$MODEL_FILE" "$ROOTFS/opt/llama/models/$MBASE" 2>/dev/null \
+                            && log "v4.3: вшитая модель bind-mounted в chroot" \
+                            || { log "!! v4.3: bind-mount модели не удался — слой ждёт"; rm -f "$LOCK"; exit 0; }
+                    fi
+                    MPATH="/opt/llama/models/$MBASE"
+                    ;;
+                *)
+                    # загруженная модель: внутри chroot видна через bind /srv/kvant
+                    MPATH="/srv/kvant${MODEL_FILE#"$KVANT_BASE_DIR"}"
+                    ;;
+            esac
+            cat > "$LLAMA_RUN" <<EOF2
+#!/data/data/com.termux/files/usr/bin/sh
+# v4.3 (r20): сгенерирован автоподдеплоем вшитого payload. llama — внутри chroot
+# (glibc-сборка llama-b13614); модель и порт — по контуру KVANT.
+LD_LIBRARY_PATH=/opt/llama/llama-b13614/lib exec chroot "$ROOTFS" /usr/bin/sh -c 'LD_LIBRARY_PATH=/opt/llama/llama-b13614/lib exec "$RPATH" --host 127.0.0.1 --port $LLAMA_PORT --model "$MPATH"'
+EOF2
+            chmod 0755 "$LLAMA_RUN"
+            log "v4.3: run-скрипт сгенерирован (llama в chroot, порт $LLAMA_PORT, модель $MPATH)"
+        else
+            log "!! v4.3: llama-server не найден в rootfs — слой ждёт"
+            rm -f "$LOCK"
+            exit 0
+        fi
+    else
+        log "!! v4.3: модель не найдена и не задана в BOOTSTRAP — слой ждёт"
+        rm -f "$LOCK"
+        exit 0
+    fi
+fi
 
 # --- этап 5: payload (Квант) ---
 if [ ! -f "$LLAMA_RUN" ]; then
