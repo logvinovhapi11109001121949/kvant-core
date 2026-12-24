@@ -8,6 +8,7 @@ Fail-closed: ошибки критической интеграции — exit 1
 Секретов не содержит (правило 0.4).
 """
 import base64
+import zlib
 import glob
 import hashlib
 import os
@@ -85,7 +86,8 @@ else:
     print("WARN: scripts/kc/bootanim_v2 отсутствует — анимация не вшита")
 
 # --- W-342: APK в репо хранятся как base64-куски (текстовый транспорт)
-# (*.apk.b64.0, *.apk.b64.1, ...) — склеиваем и декодируем с проверкой sha256.
+# (*.apk.b64.N / *.apk.z64.N) — склеиваем и декодируем с проверкой sha256.
+# Формат z64: конкатенация кусков -> base64 -> zlib (компактнее и без монотонных кусков).
 def decode_apk_dist(dist):
     sums = {}
     sums_path = os.path.join(dist, "SHA256SUMS")
@@ -95,17 +97,20 @@ def decode_apk_dist(dist):
             if len(parts) == 2:
                 sums[parts[1]] = parts[0]
     chunks = {}
-    for f in glob.glob(os.path.join(dist, "*.apk.b64*")):
-        m = re.match(r"(.+\.apk)\.b64(?:\.(\d+))?$", os.path.basename(f))
-        if m:
-            chunks.setdefault(m.group(1), []).append((int(m.group(2) or 0), f))
-    for apk_name, pieces in sorted(chunks.items()):
+    for pat, tag in ((r"(.+\.apk)\.b64(?:\.(\d+))?$", "b64"), (r"(.+\.apk)\.z64(?:\.(\d+))?$", "z64")):
+        for f in glob.glob(os.path.join(dist, "*.apk.%s*" % tag)):
+            m = re.match(pat, os.path.basename(f))
+            if m:
+                chunks.setdefault((m.group(1), tag), []).append((int(m.group(2) or 0), f))
+    for (apk_name, tag), pieces in sorted(chunks.items()):
         apk = os.path.join(dist, apk_name)
         if os.path.isfile(apk):
             continue
         try:
             b64 = "".join(open(f, encoding="ascii").read() for _, f in sorted(pieces))
             data = base64.b64decode(b64)
+            if tag == "z64":
+                data = zlib.decompress(data)
         except Exception as e:  # noqa: BLE001
             print(f"WARN: {apk_name} не декодирован ({e}) — не вшиваю")
             continue
