@@ -140,12 +140,17 @@ def install_bootanim(mnt: Path, src_path: str):
     print(f"OK: bootanimation установлен: {dst} ({dst.stat().st_size} байт)")
     # r10: BootAnimation ищет файл по порядку PRODUCT_BOOTANIMATION_FILE
     # (/product/media) РАНЬШЕ system/media — заводская GSI-анимация перебивала
-    # нашу. Заменяем симлинком на нашу.
+    # нашу. Заменяем симлинком на нашу. Владелец симлинка меняем lchown'ом:
+    # chown следовал бы по цели "/system/..." на хосте раннера (ENОENT, инцидент
+    # run #10).
     prod_media = sysroot / "product" / "media" / "bootanimation.zip"
     if ours_anim.is_file() and prod_media.exists() and not prod_media.is_symlink():
         prod_media.unlink()
         os.symlink("/system/media/bootanimation.zip", str(prod_media))
-        os.chown(prod_media, 0, 0)
+        try:
+            os.lchown(prod_media, 0, 0)
+        except PermissionError:
+            print("WARN: lchown не удался (нет root) — владелец симлинка не сменён")
         print("OK: /product/media/bootanimation.zip -> симлинк на нашу анимацию")
     elif prod_media.is_symlink():
         print("OK: /product/media/bootanimation.zip уже симлинк")

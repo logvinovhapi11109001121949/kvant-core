@@ -280,13 +280,51 @@ def _find_sysroot(mount: Path):
     sys.exit(1)
 
 
+def _run_number_from_parent_env():
+    """sudo не передаёт env дочернему процессу (инцидент r9: в образе остался
+    дефолтный 'r7'), но собственный environ sudo — нашего родителя — сохраняет.
+    Читаем GITHUB_RUN_NUMBER из /proc/<ppid>/environ (в CI читает root)."""
+    try:
+        raw = open(f"/proc/{os.getppid()}/environ", "rb").read()
+    except OSError:
+        return None
+    for kv in raw.split(b"\0"):
+        if kv.startswith(b"GITHUB_RUN_NUMBER="):
+            try:
+                return kv.split(b"=", 1)[1].decode("utf-8")
+            except (UnicodeDecodeError, ValueError):
+                return None
+    return None
+
+
 def resolve_build_tag() -> str:
-    """r10: номер сборки. sudo срезает GITHUB_RUN_NUMBER (инцидент r9: в образе
-    остался 'r7' из дефолта), поэтому в CI берём последний тег релиза из публичного
-    API репо и прибавляем 1. Вне CI (env виден) — берём GITHUB_RUN_NUMBER."""
-    env = os.environ.get("GITHUB_RUN_NUMBER")
-    if env:
+    """r10: номер сборки — GITHUB_RUN_NUMBER. Приоритет: собственный env →
+    environ родителя (sudo) → git ls-remote по тегам релиза (+1 от максимума) →
+    публичный API релизов (+1) → 'r-dev'. Указывает на тот же номер, что и тег
+    релиза, который workflow создаёт из GITHUB_RUN_NUMBER."""
+    env = os.environ.get("GITHUB_RUN_NUMBER") or _run_number_from_parent_env()
+    if env and re.fullmatch(r"\d+", env):
         return f"r{env}"
+    try:
+        repo_root = KC_DIR.parent.parent
+        out = subprocess.run(
+            ["git", "ls-remote", "--tags", "origin", "refs/tags/w335-spike-r*"],
+            cwd=str(repo_root), capture_output=True, text=True, timeout=30,
+        )
+        nums = []
+        for line in out.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            m = re.fullmatch(r"refs/tags/w335-spike-r(\d+)", parts[1])
+            if m:
+                nums.append(int(m.group(1)))
+        if nums:
+            nxt = f"r{max(nums) + 1}"
+            print(f"BUILD-TAG: максимальный тег в origin r{max(nums)} — используем {nxt}")
+            return nxt
+    except Exception as e:
+        print(f"WARN: ls-remote не сработал ({e})")
     try:
         import json as _json
         import urllib.request
@@ -315,7 +353,7 @@ def apply_full_os_branding(mount: Path, dry_run: bool, build_tag: str):
     sysroot = _find_sysroot(mount)
     print(f"K-D: корень system: {sysroot}")
     if not (sysroot / "etc" / "init").is_dir():
-        print(f"FAIL: нет {sysroot / 'etc' / 'init'} — неожиданная layout образа")
+        print(f"FAIL: нет {sysroot / 'etc' / 'init'} — неожиданная раскладка образа")
         sys.exit(1)
     build_prop = sysroot / "build.prop"
     if not build_prop.is_file():
