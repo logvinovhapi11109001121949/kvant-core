@@ -130,3 +130,56 @@ def decode_apk_dist(dist: Path):
         (dist / apk_name).write_bytes(data)
         os.chmod(dist / apk_name, 0o644)
         print(f"W-342b: decoded {apk_name} ({len(data)} Б, sha256 ok)")
+
+
+def visual_shell_apks(mnt: Path, dry: bool):
+    dist = SRC / "visual_shell_dist"
+    if not dist.is_dir():
+        print("WARN: visual_shell_dist отсутствует — APK не вшиты")
+        return
+    if dry:
+        n = len(list(dist.glob("*.apk.*")))
+        print(f"W-342b: APK dist ({n} кусков) — dry-run")
+        return
+    decode_apk_dist(dist)
+    targets = (
+        ("KvantLauncher.apk", "app/KvantLauncher/KvantLauncher.apk"),
+        ("KvantOverlay.apk", "app/KvantOverlay/KvantOverlay.apk"),
+        ("KvantThemeOverlay.apk", "product/overlay/KvantThemeOverlay.apk"),
+    )
+    sdir = sysroot(mnt)
+    ok = 0
+    for apk_name, rel in targets:
+        apk = dist / apk_name
+        if not apk.is_file():
+            print(f"WARN: {apk_name} не декодирован из dist — не вшиваю")
+            continue
+        install(apk, sdir / rel, 0o644)
+        d = (sdir / rel).parent
+        try:
+            os.chmod(d, 0o755)
+            os.chown(d, 0, 0)
+        except PermissionError:
+            pass
+        ok += 1
+    if ok:
+        print(f"OK: W-342b visual shell APK вшиты ({ok}/3)")
+    else:
+        print("WARN: ни один APK visual shell не вшит — оболочка не активна")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mnt", nargs="?", default="mnt")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+    mnt = Path(a.mnt)
+    if not (mnt / "system" / "etc" / "init").is_dir():
+        die("нет system/etc/init — неожиданный layout образа")
+    bootanim_v2(mnt, a.dry_run)
+    visual_shell_apks(mnt, a.dry_run)
+    print("W-342: визуальная оболочка — этап завершён (fail-soft)")
+
+
+if __name__ == "__main__":
+    main()
