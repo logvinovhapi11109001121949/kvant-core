@@ -1,12 +1,17 @@
 # K-C (W-335): загрузчик несущего слоя KVANT OS, ВШИТЫЙ в образ (не KSU-overlay).
-# v4 (r12): (1) идемпотентные системные монтирования в chroot (proc/sysfs/dev,
-# dev/pts, dev/shm, bind /vendor) — без них python3.12 и его библиотеки (ssl,
+# v4.1 (r12): объединение параллельной r12-реализации (0d76980a) и v4 (7d13d316):
+# (1) идемпотентные системные монтирования в chroot (proc/sysfs/dev, dev/pts,
+# dev/shm с mode=1777, bind /vendor) — без них python3.12 и его библиотеки (ssl,
 # psutil, subprocess, multiprocessing) падают из-за отсутствия /dev/urandom,
 # /proc и /dev/shm; (2) синхронизация pid-файлов со сторожем: сброс устаревших
-# pid после lock-гейта, атомарная запись реальных pid (pgrep, не wrapper-скрипт);
-# (3) монотонное время ядра /proc/uptime вместо date +%s — RTC на ранней загрузке
-# скакает с 1970; (4) GPU-гейт FULL_OS: ожидание sys.boot_completed (макс 60с)
-# + пауза 20с — llama-server не конкурирует за GPU с zygote/surfaceflinger.
+# pid после lock-гейта, атомарная запись write_pid_atomic; llama: pgrep -x
+# llama-server с fallback на port_pid (поиск по inode сокета в /proc/net/tcp);
+# brain: exec в sh -c — PID sh равен PID питона, $! достоверен, port_pid как
+# резерв при "уже поднят"; (3) монотонное время ядра /proc/uptime вместо date +%s
+# — RTC на ранней загрузке скакает с 1970; (4) GPU-гейт FULL_OS: ожидание
+# sys.boot_completed (макс 60с, fail-closed) + пауза 20с — llama-server не
+# конкурирует за GPU с zygote/surfaceflinger; (5) LD_LIBRARY_PATH вендорских
+# ускорителей (Adreno/Hexagon) из HyperOS-раздела.
 # Секретов не содержит (правило 0.4).
 #
 # Схема подъёма (v4, как в W-338a):
@@ -30,7 +35,7 @@ LLAMA_PORT="${KVANT_LLM_PORT:-11435}"
 BRAIN_PORT="${KVANT_SERVICE_BRAIN_PORT:-8080}"
 STAGE_WAIT=${KVANT_BOOT_STAGE_WAIT:-90}
 DATA_WAIT=${KVANT_BOOT_DATA_WAIT:-180}
-# r12: GPU-гейт и лок (полный список ниже):
+# r12: GPU-гейт и лок:
 FULL_OS_FLAG="${FULL_OS_FLAG:-/system/kvant/FULL_OS.flag}"
 BOOT_WAIT_MAX=${KVANT_BOOT_WAIT_MAX:-60}      # таймаут ожидания sys.boot_completed (FULL_OS)
 GPU_SETTLE=${KVANT_BOOT_GPU_SETTLE:-20}       # пауза после boot_completed (FULL_OS)
@@ -102,6 +107,36 @@ now_uptime(){
     cut -d. -f1 /proc/uptime 2>/dev/null || echo 0
 }
 
+# r12: PID-синхронизация (атомарная запись: .tmp + mv)
+write_pid_atomic(){
+    P="$1"; F="$2"
+    [ -n "$P" ] || return 1
+    case "$P" in *[!0-9]*) return 1;; esac
+    echo "$P" > "$F.tmp" 2>/dev/null || return 1
+    mv -f "$F.tmp" "$F" 2>/dev/null
+}
+# r12: PID слушателя порта без внешних тулов: inode сокета из /proc/net/tcp
+# (поле 10), затем поиск держателя fd по /proc/*/fd/readlink.
+port_pid(){
+    H=$(printf '%04X' "$1")
+    INO=""
+    for NETF in /proc/net/tcp /proc/net/tcp6; do
+        L=$(grep -E "^[[:space:]]*[0-9]+:[[:space:]]+[0-9A-F]+:$H[[:space:]]" "$NETF" 2>/dev/null | grep -E "[[:space:]]0A[[:space:]]" | head -n1)
+        [ -n "$L" ] && INO=$(echo "$L" | cut -d' ' -f10) && break
+    done
+    [ -n "$INO" ] || return 1
+    for D in /proc/[0-9]*; do
+        [ -r "$D/fd" ] || continue
+        for F in "$D/fd"/*; do
+            T=$(readlink "$F" 2>/dev/null) || continue
+            case "$T" in
+                socket:\[$INO\]) echo "${D#/proc/}"; return 0 ;;
+            esac
+        done
+    done
+    return 1
+}
+
 # --- helper: идемпотентные системные монтирования в chroot (r12) ---
 # Все операции повторяемые (mountpoint -q с fallback на /proc/mounts), ошибки
 # логируются, но не роняют загрузку (brain лучше запустить частично, чем не запустить вовсе).
@@ -132,7 +167,7 @@ mount_rootfs(){
             && log "mount: bind /dev/pts -> chroot" \
             || log "!! bind /dev/pts не удался (python: терминальные pty)"; }
     is_mounted "$ROOTFS/dev/shm" || \
-        { mount -t tmpfs tmpfs "$ROOTFS/dev/shm" 2>/dev/null \
+        { mount -t tmpfs -o mode=1777 tmpfs "$ROOTFS/dev/shm" 2>/dev/null \
             && log "mount: tmpfs /dev/shm -> chroot" \
             || log "!! mount /dev/shm не удался (python: multiprocessing)"; }
     is_mounted "$ROOTFS/vendor" || \
@@ -167,15 +202,32 @@ fi
 
 # --- r12: GPU-гейт (только FULL_OS) — llama не конкурирует за GPU с загрузкой ОС ---
 if [ -f "$FULL_OS_FLAG" ]; then
-    i=0
-    while [ "$(getprop sys.boot_completed)" != "1" ]; do
-        sleep 5; i=$((i+5))
-        [ $i -ge $BOOT_WAIT_MAX ] && \
-            { log "FULL_OS: sys.boot_completed не дождались ${BOOT_WAIT_MAX}s — продолжаем"; break; }
-    done
-    log "FULL_OS: boot_completed, пауза ${GPU_SETTLE}s — даём zygote/surfaceflinger освоить GPU"
-    sleep "$GPU_SETTLE"
+    if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+        log "FULL_OS: boot_completed=1 — пауза ${GPU_SETTLE}s перед llama (GPU осваивается)"
+        sleep "$GPU_SETTLE"
+    else
+        log "FULL_OS: ждём sys.boot_completed=1 (инференс не должен блокировать surfaceflinger/zygote)"
+        i=0
+        while [ "$i" -lt $BOOT_WAIT_MAX ]; do
+            [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ] && break
+            sleep 2; i=$((i+2))
+        done
+        if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
+            log "FULL_OS: boot_completed=1 после ${i}s — пауза ${GPU_SETTLE}s перед llama"
+            sleep "$GPU_SETTLE"
+        else
+            log "!! FULL_OS: sys.boot_completed не выставился за ${BOOT_WAIT_MAX}s — стек НЕ запускаем (fail-closed)"
+            rm -f "$LOCK"
+            exit 1
+        fi
+    fi
 fi
+
+# --- r12: вендорские ускорители в LD_LIBRARY_PATH (Adreno/Hexagon) ---
+# llama-server ищет Vulkan/ICD и вендорские hw-библиотеки; в DSU /vendor и
+# /odm принадлежат HyperOS-разделу устройства, не GSI.
+export LD_LIBRARY_PATH="/vendor/lib64:/vendor/lib64/hw:/odm/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+log "gpu: LD_LIBRARY_PATH дополнен вендорскими путями ускорителей"
 
 # --- этап 6: llama-server на Android-сайде ---
 if ! port_listen 11435; then
@@ -187,11 +239,9 @@ if ! port_listen 11435; then
         log "llama: порт $LLAMA_PORT поднят"
         # r12: реальный pid процесса (не wrapper-скрипта run) — pgrep по точному имени
         LP=$(pgrep -x llama-server 2>/dev/null | head -n 1 || true)
-        if [ -n "$LP" ]; then
-            PT="$KVANT_BASE_DIR/state/.llama-server.pid.$$"
-            echo "$LP" > "$PT" 2>/dev/null \
-                && mv -f "$PT" "$KVANT_BASE_DIR/state/llama-server.pid" \
-                && log "llama: pid=$LP записан атомарно (pgrep)"
+        [ -z "$LP" ] && LP=$(port_pid "$LLAMA_PORT" 2>/dev/null || true)
+        if [ -n "$LP" ] && write_pid_atomic "$LP" "$KVANT_BASE_DIR/state/llama-server.pid"; then
+            log "llama: pid=$LP записан атомарно (pgrep/port_pid)"
         else
             P=$(cat "$KVANT_BASE_DIR/state/llama-server.pid" 2>/dev/null || true)
             [ -n "$P" ] && log "llama: pid=$P (run-скрипт)" || log "llama: pid определить не удалось"
@@ -207,11 +257,9 @@ else
     log "llama: порт $LLAMA_PORT уже поднят"
     # r12: если pid-файла нет (сброшен на этом буте) — восстановить из pgrep
     LP=$(pgrep -x llama-server 2>/dev/null | head -n 1 || true)
-    if [ -n "$LP" ] && [ ! -f "$KVANT_BASE_DIR/state/llama-server.pid" ]; then
-        PT="$KVANT_BASE_DIR/state/.llama-server.pid.$$"
-        echo "$LP" > "$PT" 2>/dev/null \
-            && mv -f "$PT" "$KVANT_BASE_DIR/state/llama-server.pid" \
-            && log "llama: pid=$LP восстановлен атомарно (pgrep)"
+    [ -z "$LP" ] && LP=$(port_pid "$LLAMA_PORT" 2>/dev/null || true)
+    if [ -n "$LP" ] && write_pid_atomic "$LP" "$KVANT_BASE_DIR/state/llama-server.pid"; then
+        log "llama: pid=$LP синхронизирован (pgrep/port_pid)"
     fi
 fi
 
@@ -236,18 +284,17 @@ if [ ! -x "$ROOTFS/opt/python312/bin/python3.12" ]; then
     exit 1
 fi
 if ! port_listen "$BRAIN_PORT"; then
-    log "brain: запуск в chroot (main.py)"
-    chroot "$ROOTFS" /usr/bin/sh -c 'cd /srv/kvant && KVANT_LLM_PORT="'"$LLAMA_PORT"'" KVANT_BASE_DIR=/srv/kvant PYTHONUNBUFFERED=1 nohup /opt/python312/bin/python3.12 -u main.py' \
+    log "brain: запуск в chroot (main.py, exec — PID совпадает с $!)"
+    # exec внутри sh -c: PID процесса sh равен PID питон-процесса — $! достоверен.
+    chroot "$ROOTFS" /usr/bin/sh -c 'cd /srv/kvant && KVANT_LLM_PORT="'"$LLAMA_PORT"'" KVANT_BASE_DIR=/srv/kvant PYTHONUNBUFFERED=1 exec /opt/python312/bin/python3.12 -u main.py' \
         >> "$LOGDIR/brain.log" 2>&1 &
+    BPID=$!
+    if write_pid_atomic "$BPID" "$KVANT_BASE_DIR/state/kvant-brain.pid"; then
+        log "brain: pid=$BPID (pid-файл записан атомарно)"
+    else
+        log "!! brain: pid-файл не записан ($KVANT_BASE_DIR/state/kvant-brain.pid)"
+    fi
     if wait_port "$BRAIN_PORT"; then
-    BG=$!
-        # r12: реальный pid процесса внутри chroot (pgrep), не wrapper-sh
-        BP=$(pgrep -f "python3.12 -u main.py" 2>/dev/null | head -n 1 || true)
-        [ -z "$BP" ] && BP="$BG"
-        PT="$KVANT_BASE_DIR/state/.kvant-brain.pid.$$"
-        echo "$BP" > "$PT" 2>/dev/null \
-            && mv -f "$PT" "$KVANT_BASE_DIR/state/kvant-brain.pid" \
-            && log "brain: pid=$BP записан атомарно"
         log "brain: порт $BRAIN_PORT поднят"
     else
         log "!! brain: $BRAIN_PORT не поднялся за ${STAGE_WAIT}s"
@@ -255,6 +302,9 @@ if ! port_listen "$BRAIN_PORT"; then
     fi
 else
     log "brain: порт $BRAIN_PORT уже поднят"
+    BPP=$(port_pid "$BRAIN_PORT" 2>/dev/null || true)
+    [ -n "$BPP" ] && write_pid_atomic "$BPP" "$KVANT_BASE_DIR/state/kvant-brain.pid" \
+        && log "brain: pid=$BPP (pid-файл обновлён, атомарно)"
 fi
 
 rm -f "$LOCK"

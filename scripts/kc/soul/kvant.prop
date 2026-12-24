@@ -1,6 +1,9 @@
 # kvant.prop — флаги слоя KVANT OS (НЕ системный build.prop — тот не трогаем)
 kvant.layer=W-338a
 kvant.soul=autonomy-v36
+kvant.os.name=KVANT OS
+kvant.os.mode=FULL_OS
+kvant.os.bootanim=kvant_1440x3200
 kvant.base.dir=/data/kvant
 kvant.brain.port=8080
 kvant.llm.port=11435
