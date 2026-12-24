@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  KVANT W-340: привилегированные разрешения для системного моста KvantBridge.
+  Размещение в образе: /system/etc/permissions/privapp-permissions-kvant.xml
+  Сам APK: /system/priv-app/KvantBridge/KvantBridge.apk (пакет com.kvant.bridge).
+  Разрешения signature|privileged: для priv-app в /system/priv-app выдаются
+  через этот allowlist (без подписи платформы). Установка — шаг r12 CI.
+-->
+<permissions>
+    <privapp-permissions package="com.kvant.bridge">
+        <!-- перехват системного звука (AudioFlinger offload) -->
+        <permission name="android.permission.CAPTURE_AUDIO_OUTPUT"/>
+        <!-- микрофон (dangerous; выдаём в связке с контуром STT) -->
+        <permission name="android.permission.RECORD_AUDIO"/>
+        <!-- чтение кадров экрана (UI-дерево и скриншоты моста) -->
+        <permission name="android.permission.READ_FRAME_BUFFER"/>
+        <!-- эмуляция ввода (тапы/свайпы/клавиши) -->
+        <permission name="android.permission.INJECT_EVENTS"/>
+        <!-- управление настройками Secure/Global -->
+        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
+        <!-- действия во всех user-профилях устройства -->
+        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
+    </privapp-permissions>
+</permissions>

@@ -1,0 +1,10 @@
+# KVANT W-340: голосовой контур реального времени (Vosk STT + Piper TTS).
+# Параметры контура читает /system/kvant/voice_boot.sh из /system/kvant/soul/kvant.prop
+# (kvant.voice.tts / kvant.voice.stt). Класс late_start — стартует после
+# sys.boot_completed, чтобы не конкурировать с zygote/surfaceflinger на старте.
+service kvant_voice /system/bin/sh /system/kvant/voice_boot.sh
+    class late_start
+    user root
+    group audio
+    seclabel u:r:kvant_t:s0
+    oneshot
