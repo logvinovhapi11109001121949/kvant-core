@@ -22,6 +22,10 @@ while :; do
     echo $(date +%s) > "$STATE/keeper.heart"
     # soul на месте?
     [ -f "$SOUL_DIR/autonomy.yaml" ] || alert "keeper" "soul отсутствует"
+    # W-335 r18: Overlay рисуется только с granted SYSTEM_ALERT_WINDOW.
+    # Идемпотентно каждый цикл (system_server уже живёт к этому моменту).
+    cmd appops set com.kvant.overlay SYSTEM_ALERT_WINDOW allow 2>/dev/null \
+        || true
     # процессы стека (по pid-файлам, которые ведёт Квант)
     for proc in llama-server kvant-brain; do
         PF="$STATE/$proc.pid"
