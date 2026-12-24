@@ -11,9 +11,10 @@ kvant.embedder.port=11436
 kvant.reranker.port=11437
 kvant.bridge.port=11440
 # K-D-bridge (W-339 draft): строго localhost, проверка X-KVANT-Token.
-# Токен создаётся на телефоне (правило 0.4): secrets/kvant_bridge.token;
-# в коде/образе секретов нет.
-kvant.bridge.token=/data/kvant/secrets/kvant_bridge.token
+# Токен создаётся на телефоне (правило 0.4); в коде/образе секретов нет.
+# Путь согласован с KvantOverlay и Java-мостом W-341 (config/bridge.token);
+# Python-мост kquant_bridge.py читает тот же путь.
+kvant.bridge.token=/data/kvant/config/bridge.token
 kvant.actions.gate=W-337
 kvant.voice.tts=piper:dmitri
 kvant.voice.stt=vosk:ru-small-0.22
