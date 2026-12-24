@@ -1,0 +1,120 @@
+--- a/deployment/agent/web_ui.py (Сборка №304, дамп)
++++ b/deployment/agent/web_ui.py (r18)
+@@ -234,6 +234,19 @@
+     return hmac.compare_digest(header_value[7:].strip(), expected)
+ 
+ 
++def _request_token_matches(request, expected: str) -> bool:
++    """W-342/r18: принимает и Bearer (Authorization), и X-KVANT-Token
++    (заголовок KvantLauncher). Один токен — два формата доставки,
++    сравнение только compare_digest."""
++    for name in ("Authorization", "X-KVANT-Token"):
++        v = request.headers.get(name)
++        if isinstance(v, str) and v:
++            cand = v[7:].strip() if v.startswith("Bearer ") else v.strip()
++            if cand and hmac.compare_digest(cand, expected):
++                return True
++    return False
++
++
+ # ============================================================================
+ # Web UI Server
+ # ============================================================================
+@@ -305,6 +318,9 @@
+         self._app.router.add_post("/api/book/move", self._handle_api_book_move)
+         self._app.router.add_post("/api/book/delete", self._handle_api_book_delete)
+         self._app.router.add_post("/api/shelf/create", self._handle_api_shelf_create)
++        # W-342/r18: KvantLauncher (HOME) читает сводку и шлёт команды omni-bar.
++        self._app.router.add_get("/api/brief", self._handle_api_brief)
++        self._app.router.add_post("/api/command", self._handle_api_command)
+ 
+         self._runner = web.AppRunner(self._app)
+         await self._runner.setup()
+@@ -335,10 +351,10 @@
+         return web.Response(text=INDEX_HTML, content_type="text/html")
+ 
+     def _auth_ok(self, request) -> bool:
+-        """W-295/E: Bearer-проверка; без настроенного токена — открытый режим."""
++        """W-295/E + W-342: Bearer ИЛИ X-KVANT-Token; без токена — открытый режим."""
+         if not self.auth_token:
+             return True
+-        return _bearer_matches(request.headers.get("Authorization"), self.auth_token)
++        return _request_token_matches(request, self.auth_token)
+ 
+     def _auth_reject(self):
+         return web.json_response({"error": "unauthorized"}, status=401)
+@@ -499,6 +515,56 @@
+             return web.json_response({"error": f"shelf create failed: {e}"}, status=500)
+         return web.json_response(result)
+ 
++    async def _handle_api_brief(self, request):
++        """W-342/r18: текстовая сводка для карточки HOME KvantLauncher.
++
++        Источник: brain.morning_brief.build_brief (тот же расчёт, что у
++        утренней службы kvant-brief). plain text; Launcher берёт первые 600 символов.
++        """
++        if not self._auth_ok(request):
++            return self._auth_reject()
++        try:
++            from brain import morning_brief as mb
++            unlocked, rish_ok = await asyncio.to_thread(mb._screen_unlocked)
++            text = await asyncio.to_thread(mb.build_brief, rish_ok)
++        except Exception as e:  # noqa: BLE001
++            logger.error(f"W-342: brief недоступен: {e}")
++            return web.Response(
++                status=503,
++                text="brief недоступен",
++                content_type="text/plain", charset="utf-8",
++            )
++        return web.Response(
++            text=text[:2000],
++            content_type="text/plain", charset="utf-8",
++        )
++
++    async def _handle_api_command(self, request):
++        """W-342/r18: omni-bar KvantLauncher -> on_quick_command (как 'quick' по WS)."""
++        if not self._auth_ok(request):
++            return self._auth_reject()
++        try:
++            data = await request.json()
++        except Exception:  # noqa: BLE001
++            return web.json_response({"ok": False, "error": "invalid json"}, status=400)
++        cmd = ""
++        if isinstance(data, dict):
++            for key in ("cmd", "command", "text"):
++                v = data.get(key)
++                if isinstance(v, str) and v.strip():
++                    cmd = v.strip()
++                    break
++        if not cmd:
++            return web.json_response({"ok": False, "error": "empty command"}, status=400)
++        if not self.on_quick_command:
++            return web.json_response({"ok": False, "error": "commands disabled"}, status=503)
++        try:
++            result = await self.on_quick_command(cmd)
++            return web.json_response({"ok": True, "result": result or f"Command '{cmd}' executed"})
++        except Exception as e:  # noqa: BLE001
++            logger.error(f"W-342: command error: {e}")
++            return web.json_response({"ok": False, "error": str(e)}, status=500)
++
+     async def _handle_api_screen_context(self, request):
+         if not self._auth_ok(request):
+             return self._auth_reject()
+@@ -559,9 +625,14 @@
+     async def _handle_ws(self, request):
+         # W-295/E: Bearer-аутентификация — ДО всего остального (fail-closed при
+         # настроенном токене; без токена — открытый режим, как до волны E).
+-        if self.auth_token and not _bearer_matches(request.headers.get("Authorization"), self.auth_token):
+-            logger.warning("W-295/E: WS отклонён - нет/неверен Bearer-токен")
+-            return web.json_response({"error": "unauthorized"}, status=401)
++        # W-342/r18: KvantLauncher шлёт токен в query (?token=...) — принимаем
++        # и его. Только localhost-бинд, токены не логируются.
++        q_token = (request.query.get("token") or "").strip()
++        if self.auth_token:
++            q_ok = bool(q_token) and hmac.compare_digest(q_token, self.auth_token)
++            if not q_ok and not _request_token_matches(request, self.auth_token):
++                logger.warning("W-295/E: WS отклонён - нет/неверен Bearer-токен")
++                return web.json_response({"error": "unauthorized"}, status=401)
+         # №29 W-290: cross-site WS hijacking закрыт проверкой Origin: если Origin
+         # прислан, его хост обязан совпадать с Host запроса (same-origin).
+         # Отсутствие Origin (curl/не-браузерные клиенты) — пропускается как раньше.
