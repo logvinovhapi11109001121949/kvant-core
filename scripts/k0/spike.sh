@@ -4,6 +4,9 @@
 # в отличие от class main, который ждёт trigger_restart_framework).
 
 OUT=/data/local/tmp/kvant_spike.log
+# r10: зеркало в /metadata (переживает перезагрузку, без FBE)
+META_OUT=/metadata/kvant/logs/spike.log
+mkdir -p /metadata/kvant/logs 2>/dev/null || true
 
 {
     echo "KVANT_SPIKE $(date -u +%FT%TZ)"
@@ -40,6 +43,8 @@ OUT=/data/local/tmp/kvant_spike.log
 
     echo 'KVANT_SPIKE_END'
 } > "$OUT" 2>&1
+
+cp "$OUT" "$META_OUT" 2>/dev/null || true
 
 cat "$OUT"
 log -t KVANT_SPIKE "probe finished, log at $OUT"

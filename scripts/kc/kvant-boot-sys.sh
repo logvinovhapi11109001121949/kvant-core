@@ -13,6 +13,11 @@ KVANT_BASE_DIR="${KVANT_BASE_DIR:-/data/kvant}"
 ROOTFS="${ROOTFS:-$KVANT_BASE_DIR/rootfs}"
 LOGDIR="${LOGDIR:-$KVANT_BASE_DIR/logs}"
 LOG="${LOG:-$LOGDIR/system_boot.log}"
+# r10: зеркало лога в /metadata — переживает перезагрузку и не зашифровано FBE,
+# поэтому читается и после возврата в HyperOS (офлайн-верификация DSU).
+META_LOGDIR="/metadata/kvant/logs"
+META_LOG="${META_LOG:-$META_LOGDIR/system_boot.log}"
+mkdir -p "$META_LOGDIR" 2>/dev/null || true
 SOUL_DIR="${SOUL_DIR:-/system/kvant/soul}"
 KEEPER="${KEEPER:-/system/bin/kquant-keeper}"
 LLAMA_RUN="${LLAMA_RUN:-$KVANT_BASE_DIR/deployment/termux/llama-server/run}"
@@ -21,7 +26,15 @@ BRAIN_PORT="${KVANT_SERVICE_BRAIN_PORT:-8080}"
 STAGE_WAIT=${KVANT_BOOT_STAGE_WAIT:-90}
 DATA_WAIT=${KVANT_BOOT_DATA_WAIT:-180}
 
-log(){ m="$*"; echo "[$(date '+%F %T')] $m" >> "$LOG" 2>/dev/null || echo "kvant-boot: $m" > /dev/kmsg 2>/dev/null || true; }
+log(){
+    m="$*"
+    ts="[$(date '+%F %T')]"
+    echo "$ts $m" >> "$LOG" 2>/dev/null || echo "kvant-boot: $m" > /dev/kmsg 2>/dev/null
+    echo "$ts $m" >> "$META_LOG" 2>/dev/null
+}
+# r10: маркер старта пишем сразу, до ожидания /data — по нему видно,
+# что init вообще поднял kvant_boot (в DSU userdata мы его не увидим офлайн).
+log "kvant-boot: сервис стартовал (uptime=$(cut -d ' ' -f1 /proc/uptime 2>/dev/null))"
 
 # --- этап 1: ждём /data (late_start/wait /data) ---
 i=0
@@ -142,3 +155,18 @@ fi
 
 rm -f "$LOCK"
 log "=== kvant-boot (K-C) завершён: llama=$(port_listen $LLAMA_PORT && echo up || echo DOWN) brain=$(port_listen $BRAIN_PORT && echo up || echo DOWN) ==="
+
+# --- r10: диагностика в /metadata (читается офлайн после возврата в HyperOS) ---
+{
+    echo "--- diag $(date '+%F %T')"
+    echo "display.id=$(getprop ro.build.display.id 2>/dev/null)"
+    echo "ro.product.brand=$(getprop ro.product.brand 2>/dev/null)"
+    echo "ro.product.model=$(getprop ro.product.model 2>/dev/null)"
+    echo "ro.lineage.version=$(getprop ro.lineage.version 2>/dev/null)"
+    echo "anim /system/media: $(stat -c %s /system/media/bootanimation.zip 2>/dev/null || echo absent)"
+    echo "anim /product/media: $(stat -c %s /product/media/bootanimation.zip 2>/dev/null || echo absent)"
+    echo "soul: $(cat /system/kvant/soul/VERSION 2>/dev/null || echo absent)"
+    echo "--- dmesg avc/kvant (tail)"
+    dmesg 2>/dev/null | grep -iE 'avc|kvant' | tail -n 30
+    echo "--- end diag"
+} >> "$META_LOG" 2>/dev/null || true

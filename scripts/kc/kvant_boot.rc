@@ -1,8 +1,9 @@
 # K-C (W-335): несущий слой KVANT OS, вшитый в образ.
-# Сервис стартует class core на 'on boot'; kvant-boot сам ждёт готовности /data
-# (sys.boot_completed без system_server не сработает — см. w335_full_plan.md).
-# Секретов не содержит (правило 0.4). seclabel не задаём — avc идёт в отчёт (W-337).
+# r10: добавлен seclabel. Без домена init не поднимает сервис: typetransition
+# init->system_file нет ни в AOSP, ни в GSI-политике. kvant_t объявлен
+# permissive в plat_sepolicy.cil — AVC идут в отчёт (W-337 сохраняется).
 service kvant_boot /system/bin/sh /system/kvant/kvant-boot.sh
     class core
     user root
+    seclabel u:r:kvant_t:s0
     oneshot
