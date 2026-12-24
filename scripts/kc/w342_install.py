@@ -72,4 +72,35 @@ def bootanim_v2(mnt: Path, dry: bool):
     src = out / "bootanimation.zip"
     if not src.is_file():
         print("WARN: bootanimation.zip v2 не найден — оставляю K-D анимацию")
-        r
+        return
+    try:
+        with zipfile.ZipFile(src) as z:
+            bad = [i for i in z.infolist() if i.compress_type != zipfile.ZIP_STORED]
+            if bad:
+                print(f"WARN: non-STORED entries: {len(bad)} — не вшиваю")
+                return
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: zip v2 не читается ({e}) — оставляю K-D анимацию")
+        return
+    dst = sysroot(mnt) / "media" / "bootanimation.zip"
+    if not dst.is_file():
+        print("WARN: K-D анимация не вшита — v2 не заменяет, пропускаю")
+        return
+    backup = Path("/tmp") / "kvant_bootanimation_old.zip"
+    shutil.copyfile(dst, backup)
+    dst.unlink()
+    try:
+        install(src, dst, 0o644)
+    except Exception as e:  # noqa: BLE001
+        shutil.copyfile(backup, dst)
+        print(f"WARN: v2 не вшит ({e}) — откат на K-D анимацию")
+        return
+    print("OK: W-342a bootanimation v2 заменяет K-D анимацию (Obsidian & Amber)")
+
+
+CHUNK_RE = re.compile(r"(.+\.apk)\.(b64|z64)(?:\.(\d+))?$")
+
+
+def decode_apk_dist(dist: Path):
+    """W-342: APK в репо — текстовые куски (*.apk.b64.N / *.apk.z64.N).
+    Склеиваем, декодируем (z64: base64 -> zlib), сверяем sha256 по SHA256SUMS."""
