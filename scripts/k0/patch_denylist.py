@@ -421,4 +421,61 @@ def apply_full_os_branding(mount: Path, dry_run: bool, build_tag: str):
 
 def main():
     ap = argparse.ArgumentParser(description="Denylist + инжект слоя KVANT + брендинг KVANT OS")
-    
+    ap.add_argument("mount", help="точка монтирования system-образа")
+    ap.add_argument("--dry-run", action="store_true", help="показать, что будет изменено")
+    args = ap.parse_args()
+
+    if FULL_OS:
+        print("FULL_OS: denylist НЕ применяется (полная сборка), слой KVANT вшивается")
+    else:
+        init_dir = Path(args.mount) / "system" / "etc" / "init"
+        if not init_dir.is_dir():
+            init_dir = Path(args.mount) / "etc" / "init"
+        if not init_dir.is_dir():
+            print(f"FAIL: нет {init_dir} — это system-образ GSI? Проверь монтирование.")
+            sys.exit(1)
+
+        report = {}
+        for rc in sorted(init_dir.rglob("*.rc")):
+            res = patch_file(rc, args.dry_run)
+            if res:
+                report[str(rc)] = res
+
+        if not report:
+            print("FAIL: ни один запрещённый сервис не найден — fail-closed")
+            sys.exit(1)
+
+        for path, names in sorted(report.items()):
+            uniq = []
+            for n in names:
+                if n not in uniq:
+                    uniq.append(n)
+            print(f"patched {path}: {', '.join(uniq)}")
+        print("OK: denylist применён" if not args.dry_run else "OK: dry-run завершён")
+
+    # K-C: слой из scripts/kc (если есть) — тем же sudo-контекстом, той же mount-сессией
+    inject_kvant_layer(Path(args.mount), args.dry_run)
+
+    # r10: домен kvant_t в политике + контекст 00-fix-metadata.rc
+    apply_sepolicy(Path(args.mount), args.dry_run)
+    fix_metadata_rc(Path(args.mount), args.dry_run)
+
+    # K-D: FULL_OS — брендинг KVANT OS + debloat + bootanimation
+    if FULL_OS:
+        apply_full_os_branding(Path(args.mount), args.dry_run, resolve_build_tag())
+
+        # W-342 (r15): визуальная оболочка — фирменный bootanim v2 (Obsidian &
+        # Amber) + APK visual shell. Отдельный fail-soft модуль: любые проблемы
+        # W-342 — WARN и продолжение, образ остаётся валидным (см. w342_install.py).
+        w342 = KC_DIR / "w342_install.py"
+        if w342.is_file():
+            cmd = [sys.executable, str(w342), str(Path(args.mount))]
+            if args.dry_run:
+                cmd.append("--dry-run")
+            r = subprocess.run(cmd)
+            if r.returncode != 0:
+                print("WARN: w342_install.py вернул ошибку — сборка продолжается")
+        else:
+            print("WARN: scripts/kc/w342_install.py нет — visual shell не вшит")
+
+
