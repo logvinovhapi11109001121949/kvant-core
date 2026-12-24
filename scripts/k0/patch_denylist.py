@@ -479,3 +479,5 @@ def main():
             print("WARN: scripts/kc/w342_install.py нет — visual shell не вшит")
 
 
+if __name__ == "__main__":
+    main()
